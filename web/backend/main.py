@@ -14,8 +14,10 @@ from .api.ops import router as ops_router
 from .api.execution import router as execution_router
 from .api.research import router as research_router
 from .api.broker import router as broker_router
+from python.quantcore import __version__ as APP_VERSION
 from python.quantcore.config import load_config
 from python.quantcore.data.seed_guard import start_guard_async
+from python.quantcore.paths import REPO_ROOT
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -37,8 +39,9 @@ app.include_router(execution_router)
 app.include_router(research_router)
 app.include_router(broker_router)
 
-app.mount("/static", StaticFiles(directory="web/static"), name="static")
-templates = Jinja2Templates(directory="web/templates")
+app.mount("/static", StaticFiles(directory=str(REPO_ROOT / "web" / "static")), name="static")
+templates = Jinja2Templates(directory=str(REPO_ROOT / "web" / "templates"))
+templates.env.globals["app_version"] = APP_VERSION
 
 @app.get("/", response_class=HTMLResponse)
 async def dashboard(request: Request): return templates.TemplateResponse(request, "dashboard.html")

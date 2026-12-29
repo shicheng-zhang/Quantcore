@@ -265,7 +265,7 @@
                             <th class="px-3 py-2 text-right">Expected Move</th>
                             <th class="px-3 py-2 text-right">50% Cone Range</th>
                             <th class="px-3 py-2 text-right">90% Cone Range</th>
-                            <th class="px-3 py-2 text-center">Confidence</th>
+                            <th class="px-3 py-2 text-center" title="Heuristic horizon score (declines with step count); not a calibrated probability">Horizon Score*</th>
                         </tr>
                     </thead>
                     <tbody id="trajectory-table" class="divide-y divide-gray-700/60 font-mono">
@@ -729,12 +729,12 @@ function renderTrajectoryTable(data) {
         tbody.innerHTML += `
             <tr class="hover:bg-gray-800/50 transition-colors">
                 <td class="px-3 py-2 text-purple-400 font-bold">T+${s.step}</td>
-                <td class="px-3 py-2 text-gray-300">${s.date || '-'}</td>
+                <td class="px-3 py-2 text-gray-300">${esc(s.date || '-')}</td>
                 <td class="px-3 py-2 text-right font-bold text-white">$${s.expected_price.toFixed(2)}</td>
                 <td class="px-3 py-2 text-right font-bold ${moveClass}">${s.pct_change >= 0 ? '+' : ''}${s.pct_change.toFixed(2)}%</td>
                 <td class="px-3 py-2 text-right text-indigo-300">$${s.lower_50_cone.toFixed(2)} - $${s.upper_50_cone.toFixed(2)}</td>
                 <td class="px-3 py-2 text-right text-purple-300">$${s.lower_90_cone.toFixed(2)} - $${s.upper_90_cone.toFixed(2)}</td>
-                <td class="px-3 py-2 text-center text-yellow-400">${(s.confidence * 100).toFixed(0)}%</td>
+                <td class="px-3 py-2 text-center text-yellow-400">${(s.heuristic_score * 100).toFixed(0)}%</td>
             </tr>
         `;
     });
@@ -830,8 +830,8 @@ async function loadReview() {
                     <td class="px-3 py-2 text-right">$${s.anchor_price.toFixed(2)}</td>
                     <td class="px-3 py-2 text-right font-bold text-purple-300">$${s.predicted_price.toFixed(2)}</td>
                     <td class="px-3 py-2 text-right font-bold text-white">$${s.actual_price.toFixed(2)}</td>
-                    <td class="px-3 py-2 text-center text-xs">${s.predicted_dir}</td>
-                    <td class="px-3 py-2 text-center text-xs">${s.actual_dir}</td>
+                    <td class="px-3 py-2 text-center text-xs">${esc(s.predicted_dir)}</td>
+                    <td class="px-3 py-2 text-center text-xs">${esc(s.actual_dir)}</td>
                     <td class="px-3 py-2 text-center ${hitClass}">${s.hit ? 'PASS ✔' : 'FAIL ✘'}</td>
                     <td class="px-3 py-2 text-right font-mono">$${s.abs_error.toFixed(2)}</td>
                     <td class="px-3 py-2 text-right font-mono">${s.pct_error.toFixed(2)}%</td>
@@ -901,21 +901,21 @@ async function loadScreener() {
             const actColor = it.action.includes('LONG') ? 'text-green-400' : (it.action.includes('SHORT') ? 'text-red-400' : 'text-yellow-400');
             const moveColor = it.expected_move_pct >= 0 ? 'text-green-400' : 'text-red-400';
             tbody.innerHTML += `
-                <tr class="hover:bg-gray-800/60 transition-colors cursor-pointer" onclick="selectSymbol('${it.symbol}')">
+                <tr class="hover:bg-gray-800/60 transition-colors cursor-pointer" onclick="selectSymbol('${esc(it.symbol)}')">
                     <td class="px-3 py-2.5 text-gray-400 font-bold">#${idx + 1}</td>
                     <td class="px-3 py-2.5 font-bold text-white flex items-center gap-1.5">
-                        <span class="text-purple-400">●</span> ${it.symbol}
+                        <span class="text-purple-400">●</span> ${esc(it.symbol)}
                     </td>
                     <td class="px-3 py-2.5 text-right font-bold text-white">$${it.current_price.toFixed(2)}</td>
-                    <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded text-[10px] uppercase font-extrabold bg-gray-900 border border-gray-700">${it.regime.replace('_', ' ')}</span></td>
-                    <td class="px-3 py-2.5 text-center font-black ${actColor}">${it.action}</td>
+                    <td class="px-3 py-2.5"><span class="px-2 py-0.5 rounded text-[10px] uppercase font-extrabold bg-gray-900 border border-gray-700">${esc(it.regime.replace('_', ' '))}</span></td>
+                    <td class="px-3 py-2.5 text-center font-black ${actColor}">${esc(it.action)}</td>
                     <td class="px-3 py-2.5 text-center font-bold text-purple-300">${it.conviction}%</td>
                     <td class="px-3 py-2.5 text-right font-bold ${moveColor}">${it.expected_move_pct >= 0 ? '+' : ''}${it.expected_move_pct.toFixed(2)}%</td>
                     <td class="px-3 py-2.5 text-right text-green-300">$${it.bull_target.toFixed(2)} <span class="text-[10px] text-gray-400">(${it.bull_prob_pct}%)</span></td>
                     <td class="px-3 py-2.5 text-right text-red-300">$${it.bear_target.toFixed(2)} <span class="text-[10px] text-gray-400">(${it.bear_prob_pct}%)</span></td>
                     <td class="px-3 py-2.5 text-right font-bold text-yellow-400">${it.risk_reward}:1</td>
                     <td class="px-3 py-2.5 text-center">
-                        <button onclick="selectSymbol('${it.symbol}')" class="px-2 py-1 rounded text-[11px] bg-purple-600/80 hover:bg-purple-500 text-white font-bold transition-all">Inspect</button>
+                        <button onclick="selectSymbol('${esc(it.symbol)}')" class="px-2 py-1 rounded text-[11px] bg-purple-600/80 hover:bg-purple-500 text-white font-bold transition-all">Inspect</button>
                     </td>
                 </tr>
             `;

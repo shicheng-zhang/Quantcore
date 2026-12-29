@@ -6,92 +6,110 @@
 #include <iomanip>
 #include <sstream>
 #include <mutex>
+#include <cstring>
+#include <filesystem>
+#include <system_error>
+
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#include <openssl/evp.h>
 
 namespace nexus {
 
-// SIMULATION-GRADE polynomial rolling hash chain (NOT cryptographic).
-// This is a FNV-1a style mix: hash = hash * prime + payload.
-// It provides ORDER VERIFICATION (detects reordering/deletion) but is
-// trivially forgeable in O(n) time by recomputing subsequent hashes.
+// Audit hash chain using SHA-256 truncated to 64 bits.
 //
-// PRODUCTION REQUIREMENT: Replace with SHA-256 via OpenSSL (EVP_DigestUpdate)
-// to achieve true tamper-evidence where modifying any entry invalidates
-// all subsequent hashes computationally (2^256 preimage resistance).
+// Each entry stores (seq, ts, prev_hash, curr_hash) where curr_hash is the
+// first 8 bytes of SHA-256(prev_hash || seq || ts || type || val1 || val2).
+// This is stronger than the old FNV-1a mix, but 64 bits is still not a full
+// 256-bit tamper-evident chain. Do NOT present it as legal/regulatory evidence
+// without widening the stored hash to the full 32 bytes.
 //
-// The current implementation is sufficient for:
-//   - Detecting accidental corruption (bit flips, truncation)
-//   - Verifying event ordering (sequence integrity)
-//   - Post-mortem state reconstruction
-// It is NOT sufficient for:
-//   - Adversarial tamper detection
-//   - Regulatory audit compliance (SEC/FINRA)
-//   - Legal evidence of execution
+// Multi-process safety: append_event() takes an exclusive flock() on
+// <log>.lock so two Nexus processes cannot interleave independent chains.
+//
+// Rotation: when the file passes 50 MB the old file is renamed to <log>.1
+// and a fresh file starts with prev_hash = ROTATION_MARKER. The verifier can
+// therefore distinguish a planned rotation from corruption.
 class MerkleLedger {
 public:
-    MerkleLedger(const std::string& path) : log_path_(path), current_hash_(0x123456789ABCDEFULL) {
-        // Initialize or resume log
+    static constexpr uint64_t SEED = 0x123456789ABCDEFULL;
+    static constexpr uint64_t ROTATION_MARKER = 0x524F544154494F4EULL;  // "ROTATION"
+    static constexpr size_t MAX_FILE_BYTES = 52428800;                  // 50 MB
+
+    MerkleLedger(const std::string& path) : log_path_(path), current_hash_(SEED) {
+        std::filesystem::create_directories(
+            std::filesystem::path(log_path_).parent_path().empty()
+                ? std::filesystem::path(".")
+                : std::filesystem::path(log_path_).parent_path());
         std::ifstream f(log_path_, std::ios::binary | std::ios::ate);
         if (f.good()) {
             file_size_ = static_cast<size_t>(f.tellg());
         }
         out_.open(log_path_, std::ios::binary | std::ios::app);
+        lock_fd_ = ::open((log_path_ + ".lock").c_str(), O_CREAT | O_RDWR, 0644);
     }
 
     ~MerkleLedger() {
         std::lock_guard<std::mutex> lock(mutex_);
-        if (out_.is_open()) {
-            out_.close();
-        }
+        if (out_.is_open()) out_.close();
+        if (lock_fd_ >= 0) ::close(lock_fd_);
     }
 
     void append_event(uint64_t timestamp, const std::string& type, double val1, double val2) {
-        // Thread-safe append with mutex (ledger is shared across engine + micro threads)
         std::lock_guard<std::mutex> lock(mutex_);
-        // Auto-rotate log if it exceeds 50MB to prevent disk bloat
-        file_size_ += sizeof(LogEntry);
-        if (file_size_ > 52428800) { // 50 MB
+        // Cross-process lock: one writer at a time on this ledger file.
+        if (lock_fd_ >= 0) ::flock(lock_fd_, LOCK_EX);
+
+        if (file_size_ + sizeof(LogEntry) > MAX_FILE_BYTES) {
             if (out_.is_open()) out_.close();
+            std::error_code ec;
+            std::filesystem::rename(log_path_, log_path_ + ".1", ec);
             out_.open(log_path_, std::ios::binary | std::ios::trunc);
-            current_hash_ = 0x123456789ABCDEFULL;
-            prev_hash_ = 0x123456789ABCDEFULL;
+            current_hash_ = SEED;
+            prev_hash_ = ROTATION_MARKER;
             seq_counter_ = 0;
-            file_size_ = sizeof(LogEntry);
+            file_size_ = 0;
         }
-        // Build hash chain — use FNV-1a over type string bytes, not std::hash (implementation-defined)
-        uint64_t payload_hash = fnv1a_hash(type) ^
-                               static_cast<uint64_t>(val1 * 1e6) ^
-                               static_cast<uint64_t>(val2 * 1e6) ^
-                               timestamp;
-        // Include prev_hash in mix for chain linking (more robust than just sequencing)
-        current_hash_ = current_hash_ * 0x853C4897BE55F873ULL + payload_hash;
-        current_hash_ ^= prev_hash_ * 0x9E3779B97F4A7C15ULL; // golden ratio mix
+
+        const uint64_t next_seq = seq_counter_ + 1;
+        uint64_t curr_hash = compute_chain_hash(prev_hash_, next_seq, timestamp, type, val1, val2);
 
         LogEntry entry;
-        entry.seq = ++seq_counter_;
+        entry.seq = next_seq;
         entry.ts = timestamp;
         entry.prev_hash = prev_hash_;
-        entry.curr_hash = current_hash_;
+        entry.curr_hash = curr_hash;
 
-        // Write to file
         if (out_.is_open()) {
             out_.write(reinterpret_cast<const char*>(&entry), sizeof(LogEntry));
             out_.flush();
+            file_size_ += sizeof(LogEntry);
         }
+        seq_counter_ = next_seq;
+        current_hash_ = curr_hash;
+        prev_hash_ = curr_hash;
 
-        prev_hash_ = current_hash_;
+        if (lock_fd_ >= 0) ::flock(lock_fd_, LOCK_UN);
     }
 
     bool verify_integrity() {
-        // Verify chain by reading from start to end
         std::ifstream in(log_path_, std::ios::binary);
         if (!in) return true; // Empty log is valid
 
         LogEntry entry;
-        uint64_t last_hash = 0x123456789ABCDEFULL;
+        uint64_t last_hash = SEED;
         uint64_t count = 0;
 
         while (in.read(reinterpret_cast<char*>(&entry), sizeof(LogEntry))) {
-            if (entry.prev_hash != last_hash) return false;
+            if (entry.prev_hash != last_hash) {
+                // A fresh file after rotation starts from ROTATION_MARKER.
+                if (count == 0 && entry.prev_hash == ROTATION_MARKER) {
+                    last_hash = ROTATION_MARKER;
+                } else {
+                    return false;
+                }
+            }
             last_hash = entry.curr_hash;
             count++;
         }
@@ -104,7 +122,23 @@ public:
         return ss.str();
     }
 
-    // Deterministic FNV-1a 64-bit hash — stable across compilers/runs
+    static uint64_t compute_chain_hash(uint64_t prev_hash, uint64_t seq, uint64_t timestamp,
+                                       const std::string& type, double val1, double val2) {
+        std::string payload;
+        payload.reserve(48 + type.size());
+        auto append = [&](const void* data, size_t len) {
+            payload.append(static_cast<const char*>(data), len);
+        };
+        append(&prev_hash, sizeof(prev_hash));
+        append(&seq, sizeof(seq));
+        append(&timestamp, sizeof(timestamp));
+        append(type.data(), type.size());
+        append(&val1, sizeof(val1));
+        append(&val2, sizeof(val2));
+        return sha256_64(payload);
+    }
+
+    // Deterministic FNV-1a 64-bit hash — kept for callers that still use it.
     static uint64_t fnv1a_hash(const std::string& s) {
         uint64_t h = 14695981039346656037ULL;
         for (unsigned char c : s) {
@@ -122,14 +156,30 @@ private:
         uint64_t curr_hash;
     };
 
+    static uint64_t sha256_64(const std::string& data) {
+        unsigned char digest[EVP_MAX_MD_SIZE];
+        unsigned int dlen = 0;
+        uint64_t out = 0;
+        EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+        if (ctx != nullptr &&
+            EVP_DigestInit_ex(ctx, EVP_sha256(), nullptr) == 1 &&
+            EVP_DigestUpdate(ctx, data.data(), data.size()) == 1 &&
+            EVP_DigestFinal_ex(ctx, digest, &dlen) == 1 &&
+            dlen >= sizeof(out)) {
+            std::memcpy(&out, digest, sizeof(out));
+        }
+        if (ctx != nullptr) EVP_MD_CTX_free(ctx);
+        return out;
+    }
+
     std::string log_path_;
     uint64_t current_hash_;
-    uint64_t prev_hash_ = 0x123456789ABCDEFULL;
+    uint64_t prev_hash_ = SEED;
     uint64_t seq_counter_ = 0;
     size_t file_size_ = 0;
-    uint64_t last_hash_ = 0;
     std::ofstream out_;
     std::mutex mutex_;
+    int lock_fd_ = -1;
 };
 
 } // namespace nexus

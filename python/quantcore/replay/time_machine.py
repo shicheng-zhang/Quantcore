@@ -3,10 +3,11 @@ import json
 import os
 import random
 from datetime import datetime, timedelta
+from ..paths import DATA_DIR
 
 class TimeMachine:
     def __init__(self):
-        self.report_path = "data/time_machine_report.json"
+        self.report_path = str(DATA_DIR / "time_machine_report.json")
 
     def run_stress_test(self, scenario="2022_crypto_winter", seed=None, strategy_returns=None):
         """
@@ -101,14 +102,14 @@ class TimeMachine:
         # NOTE: Synthetic — 35% savings is an illustrative assumption, not empirical.
         # For live attribution, replace with backtested veto P&L vs baseline.
         vetoes = random.randint(8, 22) if scenario != "baseline" else random.randint(0, 3)
-        veto_savings = abs(max_dd) * 1000000 * 0.35  # synthetic 35% drawdown reduction
+        illustrative_veto_savings = abs(max_dd) * 1000000 * 0.35  # illustrative 35% assumption, not measured
         # Slippage now sampled from unified Almgren-Chriss distribution (0.5-5 bps)
         slippage_bps = round(float(np.clip(random.gauss(2.5, 0.8), 0.5, 5.0)), 2)
 
         report = {
             "scenario": scenario,
             "crash_label": crash_label,
-            "model_note": "Synthetic Monte Carlo — veto_savings is illustrative (35% assumption), not measured. For production, compute from trade ledger.",
+            "model_note": "Synthetic Monte Carlo — illustrative_veto_savings is a 35% assumption, not measured. For production, compute from the trade ledger.",
             "threshold_note": threshold_note,
             "is_synthetic": is_synthetic,
             "dates": [(datetime(2022, 1, 1) + timedelta(days=int(i))).strftime('%Y-%m-%d') for i in t],
@@ -119,10 +120,11 @@ class TimeMachine:
             "recovery_days": recovery_days,
             "final_equity": round(float(equity[-1]), 2),
             "vetoes_triggered": vetoes,
-            "veto_savings": round(float(veto_savings), 2),
+            "illustrative_veto_savings": round(float(illustrative_veto_savings), 2),
             "slippage_bps": slippage_bps,
         }
 
+        os.makedirs(os.path.dirname(self.report_path) or ".", exist_ok=True)
         with open(self.report_path, "w") as f:
             json.dump(report, f)
         return report

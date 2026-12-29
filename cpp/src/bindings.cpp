@@ -29,7 +29,7 @@ bool safe_query_sql(const std::string& sql) {
 
 PYBIND11_MODULE(quantcore_cpp, m) {
     m.doc() = "QuantCore C++ Engine";
-    m.def("version", []() { return "1.2.0"; });
+    m.def("version", []() { return "1.2.1"; });
     m.def("thread_count", []() { return std::thread::hardware_concurrency(); });
 
     py::enum_<Side>(m, "Side").value("BUY", Side::BUY).value("SELL", Side::SELL);
@@ -114,13 +114,15 @@ PYBIND11_MODULE(quantcore_cpp, m) {
         // flat-deadline and session gates are permanently disabled from Python.
         .def_readwrite("session_start_ns", &RiskConfig::session_start_ns)
         .def_readwrite("session_end_ns", &RiskConfig::session_end_ns)
-        .def_readwrite("flat_deadline_ns", &RiskConfig::flat_deadline_ns);
+        .def_readwrite("flat_deadline_ns", &RiskConfig::flat_deadline_ns)
+        .def_readwrite("tz_offset_minutes", &RiskConfig::tz_offset_minutes);
     py::class_<RiskResult>(m, "RiskResult").def_readonly("decision", &RiskResult::decision).def_readonly("reason", &RiskResult::reason);
     py::class_<RiskEngine>(m, "RiskEngine")
         .def(py::init<const RiskConfig&, EventBus&>())
-        .def("check_order", &RiskEngine::check_order)
+        .def("check_order", &RiskEngine::check_order, py::arg("order"), py::arg("portfolio"), py::arg("reference_price") = 0.0)
         .def("update_portfolio", &RiskEngine::update_portfolio)
         .def("record_trade_result", &RiskEngine::record_trade_result)
+        .def("record_order_filled", &RiskEngine::record_order_filled)
         .def("is_halted", &RiskEngine::is_halted)
         .def("reset_day", &RiskEngine::reset_day)
         .def("reset_halt", &RiskEngine::reset_halt)

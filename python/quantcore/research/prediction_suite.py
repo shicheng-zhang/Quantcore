@@ -825,7 +825,8 @@ class AdvancedPredictor:
                 "lower_50_cone": round(float(p25[s]), 2),
                 "upper_50_cone": round(float(p75[s]), 2),
                 "upper_90_cone": round(float(p95[s]), 2),
-                "confidence": round(max(0.35, 0.95 - (s * 0.04)), 2),
+                # Heuristic horizon score: decays with step count, not calibrated.
+                "heuristic_score": round(max(0.35, 0.95 - (s * 0.04)), 2),
             })
 
         # Multi-tier threshold confidence ladder & dynamic timeframe snapshots
@@ -873,6 +874,10 @@ class AdvancedPredictor:
             "directional_bias": bias,
             "action": action,
             "conviction_score": conviction,
+            "score_note": (
+                "conviction_score, heuristic_score, confidence_score and threshold "
+                "probabilities are heuristic model scores, not calibrated probabilities"
+            ),
             "hurst_exponent": round(hurst, 3),
             "annualized_volatility": round(volatility_daily * 100.0, 1),
             "atr": round(atr, 2),

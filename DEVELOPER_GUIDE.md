@@ -4,7 +4,7 @@
 
 ```
 cpp/            C++ analytics core compiled into quantcore_cpp.so
-nexus/          Standalone C++ HFT engine (nexus_core)
+nexus/          Standalone C++ simulated microstructure engine (nexus_core)
 python/         The quantcore Python package
   quantcore/
     broker/     Paper + Alpaca brokers, DuckDB ledger (unified η=0.15)

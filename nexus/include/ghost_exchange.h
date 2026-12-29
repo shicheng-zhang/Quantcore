@@ -89,12 +89,14 @@ public:
             }
             reality.current_market_price.store(base_price);
 
-            // Simulate network/matching delay (microseconds to milliseconds)
-            std::this_thread::sleep_for(std::chrono::milliseconds(50 + static_cast<int>(dist_(mt_) * 100)));
+            // No wall-clock sleep here: this runs on a worker thread and the
+            // delay is modelled, not a real matching latency.
         }
 
         reality.queue_ahead.store(0);
-        // Keep is_active true so the UI shows the final brutal result
+        // Simulation finished: allow a new ghost run. The telemetry fields
+        // (filled, slippage, partials) keep the final result for the UI.
+        reality.is_active.store(false);
     }
 
     void abort() {

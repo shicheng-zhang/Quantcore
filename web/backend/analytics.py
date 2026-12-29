@@ -26,6 +26,7 @@ except ImportError as e:
     print(f"[WARN] quantcore_cpp not available ({e}); using Python fallback — build with 'cmake .. && make' for C++ acceleration")
 
 from python.quantcore.logging_config import get_logger
+from python.quantcore.paths import DATA_DIR, EQUITY_DIR
 from python.quantcore.data.provider import fetch_history_max, fetch_ohlcv
 
 logger = get_logger(__name__)
@@ -66,8 +67,22 @@ class _FallbackFeatureEngine:
         denom = bv + av
         return np.where(denom > 1e-10, (bv-av)/denom, 0.0).tolist()
 
+    def __getattr__(self, name):
+        # The Python fallback cannot reproduce every C++ feature. Fail with a
+        # clear message instead of an AttributeError deep inside a caller.
+        if name.startswith("__"):
+            raise AttributeError(name)
+        raise NotImplementedError(
+            f"FeatureEngine.{name} requires the compiled C++ engine (quantcore_cpp). "
+            "Run setup.sh to build it."
+        )
+
 class _FallbackDataEngine:
-    def __init__(self, db_path="data/analytics.db"):
+    def __init__(self, db_path=None):
+        if db_path is None:
+            db_path = str(DATA_DIR / "analytics.db")
+        if db_path != ":memory:":
+            os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
         import duckdb
         self.con = duckdb.connect(db_path)
         self._db_path = db_path
@@ -92,6 +107,9 @@ class _FallbackDataEngine:
             raise ValueError("Only SELECT queries allowed")
         return self.con.execute(sql).fetchall()
     def query_sql_dict(self, sql):
+        upper = sql.strip().upper()
+        if not any(upper.startswith(p) for p in ("SELECT", "WITH", "SHOW", "DESCRIBE", "EXPLAIN")):
+            raise ValueError("Only SELECT queries allowed")
         return self.con.execute(sql).fetchall()
 from python.quantcore.research.prediction_suite import (
     AdvancedPredictor,
@@ -118,11 +136,13 @@ class AnalyticsEngine:
         return obj
 
     def __init__(self):
+        db_path = str(DATA_DIR / "analytics.db")
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
         if HAS_CPP:
-            self.data_engine = core.DataEngine("data/analytics.db")
+            self.data_engine = core.DataEngine(db_path)
             self.feature_engine = core.FeatureEngine()
         else:
-            self.data_engine = _FallbackDataEngine("data/analytics.db")
+            self.data_engine = _FallbackDataEngine(db_path)
             self.feature_engine = _FallbackFeatureEngine()
             logger.info("Using Python fallback engines")
         self._live_cache = {}  # FIX: 60s TTL cache to stop hammering yfinance
@@ -130,7 +150,7 @@ class AnalyticsEngine:
 
     def _load_local_cache(self):
         try:
-            self.data_engine.load_parquet_directory("market_data", "data/raw/equities/")
+            self.data_engine.load_parquet_directory("market_data", str(EQUITY_DIR) + "/")
         except Exception as e:
             logger.warning(f"Could not load local cache: {e}")
 
@@ -155,7 +175,8 @@ class AnalyticsEngine:
             df.columns = df.columns.droplevel(1)
 
         table = pa.Table.from_pandas(df)
-        pq.write_table(table, f"data/raw/equities/{symbol}.parquet")
+        EQUITY_DIR.mkdir(parents=True, exist_ok=True)
+        pq.write_table(table, str(EQUITY_DIR / f"{symbol}.parquet"))
         logger.info(f"Saved {symbol} to local cache")
         self._load_local_cache()
 
@@ -178,7 +199,7 @@ class AnalyticsEngine:
         Dashboard availability must not depend on a live provider: the local
         parquet cache is the durable source for daily trends and predictions.
         """
-        path = Path("data/raw/equities") / f"{symbol.upper()}.parquet"
+        path = EQUITY_DIR / f"{symbol.upper()}.parquet"
         if not path.is_file():
             return None
         try:
@@ -209,7 +230,7 @@ class AnalyticsEngine:
 
     def remove_symbol(self, symbol: str):
         symbol = symbol.upper()
-        path = f"data/raw/equities/{symbol}.parquet"
+        path = EQUITY_DIR / f"{symbol}.parquet"
         if os.path.exists(path):
             os.remove(path)
             self._load_local_cache()
@@ -279,7 +300,7 @@ class AnalyticsEngine:
         except Exception as e:
             logger.debug(f"get_symbols fallback to directory scan: {e}")
             try:
-                return [f.replace('.parquet', '') for f in os.listdir("data/raw/equities") if f.endswith('.parquet')]
+                return [f.replace('.parquet', '') for f in os.listdir(EQUITY_DIR) if f.endswith('.parquet')]
             except Exception:
                 return []
 
@@ -403,12 +424,16 @@ class AnalyticsEngine:
                 if not _math.isfinite(pred_price): pred_price = base_price
                 future_dt = last_dt + (delta * i)
                 future_str = future_dt.strftime('%Y-%m-%d') if interval in ['1d', '1wk', '1mo'] else future_dt.strftime('%Y-%m-%d %H:%M')
-                predictions.append({"day": i, "date": future_str, "price": pred_price, "confidence": max(0.5, 1.0 - abs(current_zscore) * 0.1)})
+                # No confidence field: this is a deterministic extrapolation of the
+                # rolling z-score, not a calibrated probability forecast.
+                predictions.append({"day": i, "date": future_str, "price": pred_price})
 
             # FIX A: Sanitize the ENTIRE return value to prevent NaN JSON crashes
             return self._sanitize_for_json({
                 "symbol": symbol, "current_price": base_price, "predictions": predictions,
                 "zscore": current_zscore, "volatility": current_vol,
+                "model": "zscore_extrapolation",
+                "model_note": "Linear extrapolation of the rolling z-score. Not a calibrated probability forecast.",
                 "recommendation": "HOLD" if abs(current_zscore) < 1.0 else ("BUY" if current_zscore < -1.5 else "SELL"),
                 "historical": trend_data
             })

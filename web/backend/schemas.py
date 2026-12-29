@@ -2,6 +2,13 @@
 from typing import Annotated, Literal, List
 from pydantic import BaseModel, Field
 
+SYMBOL_PATH_PATTERN = r"^[A-Za-z0-9._-]{1,16}$"
+Period = Literal[
+    "1d", "2d", "5d", "7d", "1mo", "2mo", "3mo", "6mo",
+    "1y", "2y", "5y", "10y", "ytd", "max",
+]
+Interval = Literal["1m", "5m", "15m", "30m", "1h", "1d", "1wk", "1mo"]
+
 
 class BacktestRequest(BaseModel):
     universe: List[Annotated[str, Field(min_length=1, max_length=16)]]

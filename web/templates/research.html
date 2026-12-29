@@ -53,7 +53,7 @@ async function loadResearch() {
 
     const clusterDiv = document.getElementById('cluster-list');
     hrp.symbols.forEach((sym, idx) => {
-        clusterDiv.innerHTML += `<div class="bg-gray-700 p-2 rounded text-center text-sm">${sym} <span class="text-xs text-gray-400">(${idx})</span></div>`;
+        clusterDiv.innerHTML += `<div class="bg-gray-700 p-2 rounded text-center text-sm">${esc(sym)} <span class="text-xs text-gray-400">(${idx})</span></div>`;
     });
 
     // Load DSR

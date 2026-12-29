@@ -102,7 +102,7 @@ async function loadSymbols() {
     const select = document.getElementById('symbol-select');
     select.innerHTML = '';
     symbols.forEach(s => {
-        select.innerHTML += `<option value="${s}" ${s === currentSymbol ? 'selected' : ''}>${s}</option>`;
+        select.innerHTML += `<option value="${esc(s)}" ${s === currentSymbol ? 'selected' : ''}>${esc(s)}</option>`;
     });
 }
 
@@ -169,7 +169,7 @@ async function loadTrend() {
     let tableHTML = '<table class="w-full"><thead><tr class="border-b border-gray-700"><th class="text-left py-2">Date/Time</th><th class="text-left py-2">Type</th><th class="text-right py-2">Price</th></tr></thead><tbody>';
     data.signals.slice().reverse().forEach(sig => {
         const color = sig.type === 'BUY' ? 'text-green-400' : 'text-red-400';
-        tableHTML += `<tr class="border-b border-gray-700"><td class="py-2">${sig.date}</td><td class="py-2 ${color} font-bold">${sig.type}</td><td class="py-2 text-right">$${sig.price.toFixed(2)}</td></tr>`;
+                    tableHTML += `<tr class="border-b border-gray-700"><td class="py-2">${esc(sig.date)}</td><td class="py-2 ${color} font-bold">${esc(sig.type)}</td><td class="py-2 text-right">$${sig.price.toFixed(2)}</td></tr>`;
     });
     tableHTML += '</tbody></table>';
     tableDiv.innerHTML = tableHTML;

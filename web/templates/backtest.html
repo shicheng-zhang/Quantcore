@@ -202,7 +202,7 @@ async function submitToRiskCommittee() {
         verdict.tests.forEach(t => {
             const icon = t.status === 'PASS' ? '✅' : '❌';
             const color = t.status === 'PASS' ? 'text-green-400' : 'text-red-400';
-            html += `<li class="${color}"><strong>${icon} ${t.name}:</strong> ${t.detail}</li>`;
+            html += `<li class="${color}"><strong>${icon} ${esc(t.name)}:</strong> ${esc(t.detail)}</li>`;
         });
         html += '</ul>';
 
@@ -211,7 +211,7 @@ async function submitToRiskCommittee() {
             html += '<p class="text-2xl font-bold text-green-400">✓ APPROVED FOR DEPLOYMENT</p><p class="text-sm text-gray-400">Cleared for Hive-Mind Autopilot integration.</p>';
         } else {
             box.className = "p-6 rounded-lg border-2 border-red-500 bg-red-900/20";
-            html += `<p class="text-2xl font-bold text-red-400">✘ REJECTED: CATASTROPHIC RISK</p><p class="text-sm text-gray-300 mt-2">Reason: ${verdict.rejection_reason}</p><p class="text-xs text-gray-500 mt-1">Do not deploy to live capital.</p>`;
+            html += `<p class="text-2xl font-bold text-red-400">✘ REJECTED: CATASTROPHIC RISK</p><p class="text-sm text-gray-300 mt-2">Reason: ${esc(verdict.rejection_reason)}</p><p class="text-xs text-gray-500 mt-1">Do not deploy to live capital.</p>`;
         }
         box.innerHTML = html;
         container.classList.remove('hidden');

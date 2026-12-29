@@ -98,8 +98,8 @@ async function loadDashboard() {
         symbols.forEach(s => {
             universeDiv.innerHTML += `
                 <div class="flex justify-between items-center bg-[#0a0f1c] border border-[#1e293b] rounded-lg px-3 py-2 hover:border-[#2d3a4e] transition-colors">
-                    <span class="font-mono font-bold text-white">${s}</span>
-                    <button onclick="removeSymbol('${s}')" class="qc-icon-btn !w-7 !h-7 text-red-400" aria-label="Remove ${s}">✕</button>
+                    <span class="font-mono font-bold text-white">${esc(s)}</span>
+                    <button onclick="removeSymbol('${esc(s)}')" class="qc-icon-btn !w-7 !h-7 text-red-400" aria-label="Remove ${esc(s)}">✕</button>
                 </div>`;
         });
 
@@ -120,7 +120,7 @@ async function loadDashboard() {
             const row = document.createElement('div');
             row.className = 'flex justify-between items-center px-3 py-2 rounded-lg bg-[#0a0f1c] border border-[#1e293b] hover:border-[#2d3a4e] cursor-pointer transition-colors';
             row.title = 'Double-click to copy';
-            row.innerHTML = `<span class="font-mono font-bold text-white">${symbol}</span><span class="font-mono text-emerald-400">$${price.toFixed(2)}</span>`;
+            row.innerHTML = `<span class="font-mono font-bold text-white">${esc(symbol)}</span><span class="font-mono text-emerald-400">$${price.toFixed(2)}</span>`;
             row.addEventListener('dblclick', ()=> { navigator.clipboard.writeText(`${symbol} $${price.toFixed(2)}`); toast('Copied','success'); });
             row.addEventListener('click', ()=> location.href = `/trends?symbol=${symbol}`);
             pricesDiv.appendChild(row);
@@ -134,7 +134,7 @@ async function loadDashboard() {
             const color = sig.type === 'BUY' ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20' : 'text-red-400 bg-red-500/10 border-red-500/20';
             const row = document.createElement('div');
             row.className = 'flex justify-between items-center text-sm px-3 py-2 rounded-lg bg-[#0a0f1c] border border-[#1e293b] hover:border-[#2d3a4e] cursor-pointer';
-            row.innerHTML = `<span class="font-mono font-bold text-white">${sig.symbol}</span><span class="px-2 py-0.5 rounded text-xs font-bold border ${color}">${sig.type}</span><span class="font-mono text-slate-300">$${sig.price.toFixed(2)}</span>`;
+            row.innerHTML = `<span class="font-mono font-bold text-white">${esc(sig.symbol)}</span><span class="px-2 py-0.5 rounded text-xs font-bold border ${color}">${esc(sig.type)}</span><span class="font-mono text-slate-300">$${sig.price.toFixed(2)}</span>`;
             row.addEventListener('click', ()=> location.href = `/signals`);
             row.addEventListener('dblclick', ()=> { navigator.clipboard.writeText(JSON.stringify(sig)); toast('Signal copied','success'); });
             signalsDiv.appendChild(row);
@@ -149,7 +149,7 @@ async function loadDashboard() {
             const display = value===null ? '—' : (typeof value === 'number' ? value.toFixed(2) : String(value));
             const card = document.createElement('div');
             card.className = 'qc-card p-3';
-            card.innerHTML = `<div class="text-[11px] font-bold tracking-widest uppercase text-slate-500">${label}</div><div class="text-lg font-mono font-bold text-white mt-1">${display}</div>`;
+            card.innerHTML = `<div class="text-[11px] font-bold tracking-widest uppercase text-slate-500">${esc(label)}</div><div class="text-lg font-mono font-bold text-white mt-1">${esc(display)}</div>`;
             metricsDiv.appendChild(card);
         }
     } catch (error) {

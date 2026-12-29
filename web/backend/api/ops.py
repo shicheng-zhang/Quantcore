@@ -7,41 +7,81 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from .. import state
 from ..security import require_control_access
+
+try:
+    from python.quantcore.cio.veto_counter import read_veto_count
+except ImportError:  # pragma: no cover - when python/ is already on sys.path
+    from quantcore.cio.veto_counter import read_veto_count
 
 router = APIRouter(tags=["ops"])
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 
 
+UNAVAILABLE_CIO_FIELDS = ["capital_protected", "execution_alpha_bps", "sharpe_30d"]
+CIO_NOTES = (
+    "capital_protected, execution_alpha_bps and sharpe_30d are not measured "
+    "from the current ledger data and are returned as null"
+)
+
+
+def _empty_cio_metrics(error: str | None = None) -> dict:
+    payload = {
+        "total_pnl": 0.0,
+        "avg_slippage_bps": None,
+        "vetoes_triggered": 0,
+        "capital_protected": None,
+        "execution_alpha_bps": None,
+        "sharpe_30d": None,
+        "trades_executed": 0,
+        "unavailable": list(UNAVAILABLE_CIO_FIELDS),
+        "notes": CIO_NOTES,
+    }
+    if error:
+        payload["error"] = error
+    return payload
+
+
 @router.get("/api/cio/metrics")
 async def get_cio_metrics():
+    """Report only what the paper ledger can actually measure.
+
+    Realized P&L = cash + open positions at cost basis - initial cash.
+    Average slippage comes from the recorded fills. The veto count comes from
+    the durable counter written by the quant daemon. Anything that would need
+    a counterfactual or trade-level P&L history is returned as null.
+    """
     try:
+        vetoes = await asyncio.to_thread(read_veto_count)
         if state.paper_broker is None:
-            return {"error": "Broker unavailable", "total_pnl": 0, "execution_alpha_bps": 0, "slippage_cost_bps": 0, "vetoes_triggered": 0, "capital_protected": 0, "sharpe_30d": 0, "trades_executed": 0}
+            payload = _empty_cio_metrics("Broker unavailable")
+            payload["vetoes_triggered"] = vetoes
+            return JSONResponse(status_code=503, content=payload)
         ledger_state = await asyncio.to_thread(state.paper_broker.ledger.get_state)
         trades = await asyncio.to_thread(state.paper_broker.ledger.get_recent_trades, 1000)
-        total_pnl = ledger_state["cash"] - ledger_state["initial_cash"]
-        total_slip = sum(t[5] for t in trades) if trades else 0
-        trades_executed = len(trades)
-        vetoes = 0
-        try:
-            with open("data/quant_daemon.log", "r") as f:
-                vetoes = f.read().count("[SATELLITE VETO]")
-        except Exception:
-            pass
+        cash = float(ledger_state["cash"])
+        initial = float(ledger_state["initial_cash"])
+        cost_basis = sum(float(qty) * float(avg_cost) for _, qty, avg_cost in ledger_state["positions"])
+        realized_pnl = cash + cost_basis - initial
+        # trades row: (ts, symbol, side, qty, price, slippage_bps, commission)
+        slips = [float(t[5]) for t in trades if len(t) > 5 and t[5] is not None]
+        avg_slip = round(sum(slips) / len(slips), 2) if slips else None
         return {
-            "total_pnl": total_pnl,
-            "execution_alpha_bps": max(0, 15.0 - (total_slip / max(1, trades_executed))),
-            "slippage_cost_bps": total_slip,
+            "total_pnl": round(realized_pnl, 2),
+            "avg_slippage_bps": avg_slip,
             "vetoes_triggered": vetoes,
-            "capital_protected": vetoes * 2500.0,
-            "sharpe_30d": 1.5 + (total_pnl / 100000),
-            "trades_executed": trades_executed
+            "capital_protected": None,
+            "execution_alpha_bps": None,
+            "sharpe_30d": None,
+            "trades_executed": len(trades),
+            "unavailable": list(UNAVAILABLE_CIO_FIELDS),
+            "notes": CIO_NOTES,
         }
     except Exception as e:
-        return {"error": str(e), "total_pnl": 0, "execution_alpha_bps": 0, "slippage_cost_bps": 0, "vetoes_triggered": 0, "capital_protected": 0, "sharpe_30d": 0, "trades_executed": 0}
+        return JSONResponse(status_code=503, content=_empty_cio_metrics(str(e)))
 
 
 @router.post("/api/ops/kill_switch")
@@ -83,11 +123,13 @@ async def verify_ledger():
 
 
 LEDGER_SEED = 0x123456789ABCDEF  # nexus MerkleLedger initial chain seed
+LEDGER_ROTATION_MARKER = 0x524F544154494F4E  # "ROTATION" marker written after a planned 50 MB rotation
 LEDGER_ENTRY_FMT = "<4Q"         # seq, ts, prev_hash, curr_hash
 LEDGER_ENTRY_SIZE = struct.calcsize(LEDGER_ENTRY_FMT)
 
 
-def _diagnose(entries: int, chain_breaks: int, restarts: int, anomalies: int) -> str:
+def _diagnose(entries: int, chain_breaks: int, restarts: int, anomalies: int,
+              rotations: int = 0) -> str:
     """Explain *why* a chain failed, so the operator can act on it.
 
     A single nexus process serialises appends with an in-process mutex, so its
@@ -105,8 +147,9 @@ def _diagnose(entries: int, chain_breaks: int, restarts: int, anomalies: int) ->
             "MerkleLedger's mutex is process-local, so concurrent nexus processes interleave "
             "independent chains. Needs flock() or a single writer in the engine."
         )
-    if restarts:
-        return f"{restarts} clean process restart(s); chain re-seeded as designed."
+    if restarts or rotations:
+        return (f"{restarts} clean process restart(s) and {rotations} planned rotation(s); "
+                "chain re-rooted as designed.")
     return "chain intact"
 
 
@@ -120,6 +163,7 @@ def _verify_ledger_file(path: str) -> dict:
 
     entries = 0
     restarts = 0
+    rotations = 0
     chain_breaks = 0
     anomalies = []
     last_seq = None
@@ -136,7 +180,11 @@ def _verify_ledger_file(path: str) -> dict:
         seq, ts, prev_hash, curr_hash = struct.unpack_from(LEDGER_ENTRY_FMT, raw, offset)
 
         if prev_hash != head:
-            if prev_hash == LEDGER_SEED and offset > 0:
+            if prev_hash == LEDGER_ROTATION_MARKER:
+                # Planned rotation: the new file starts from the rotation marker.
+                rotations += 1
+                head = LEDGER_ROTATION_MARKER
+            elif prev_hash == LEDGER_SEED and offset > 0:
                 # A nexus restart re-seeds current_hash_ but keeps appending to
                 # the same file, so the chain legitimately re-roots. Count it
                 # rather than reporting corruption.
@@ -152,6 +200,8 @@ def _verify_ledger_file(path: str) -> dict:
             pass
         elif prev_seq is not None and restarts and seq == 0:
             pass  # sequence counter reset by the restart above
+        elif prev_seq is not None and rotations and seq == 1:
+            pass  # sequence counter reset by the planned rotation above
         elif prev_seq is not None:
             anomalies.append(f"sequence gap: {prev_seq} -> {seq}")
 
@@ -181,12 +231,13 @@ def _verify_ledger_file(path: str) -> dict:
         "head": f"{head:016x}" if entries else None,
         "seed": f"{LEDGER_SEED:016x}",
         "restarts": restarts,
+        "rotations": rotations,
         "chain_breaks": chain_breaks,
-        "diagnosis": _diagnose(entries, chain_breaks, restarts, len(anomalies)),
+        "diagnosis": _diagnose(entries, chain_breaks, restarts, len(anomalies), rotations),
         "anomalies": anomalies[:20],
         "anomaly_count": len(anomalies),
         "size_bytes": len(raw),
         "monotonic_span_s": span_s,
-        "algorithm": "fnv1a-64 (order verification only, not tamper-proof)",
+        "algorithm": "sha256-64 (truncated SHA-256 chain; order verification, not full 256-bit tamper evidence)",
         "checked_at": datetime.now(timezone.utc).isoformat(),
     }

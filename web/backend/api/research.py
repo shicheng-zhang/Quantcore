@@ -4,6 +4,7 @@ import json
 import os
 from fastapi import APIRouter
 from .. import state
+from ..runtime import degraded
 from ..schemas import BacktestRequest
 
 router = APIRouter(tags=["research"])
@@ -13,8 +14,8 @@ router = APIRouter(tags=["research"])
 async def get_hrp_allocation():
     """HRP allocation using local-cache-first data (provider fallback active)."""
     try:
-        if state.analytics is None:
-            return {"error": "Analytics unavailable"}
+        if state.analytics is None or getattr(state, "analytics_degraded", False):
+            return degraded("Analytics")
         symbols = state.analytics.get_symbols()
         if len(symbols) < 2:
             return {"error": "Need 2+ symbols"}
@@ -40,12 +41,12 @@ async def get_hrp_allocation():
 
         prices = await asyncio.to_thread(build_prices)
         if prices is None or prices.empty:
-            return {"error": "Data unavailable: providers failed and no local cache exists"}
+            return degraded("Analytics", "Data unavailable: providers failed and no local cache exists")
 
         from quantcore.portfolio.hrp import HRPOptimizer
         return await asyncio.to_thread(HRPOptimizer.optimize, prices)
     except Exception as e:
-        return {"error": str(e)}
+        return degraded("Analytics", str(e))
 
 @router.get("/api/research/validation")
 async def get_validation_metrics():

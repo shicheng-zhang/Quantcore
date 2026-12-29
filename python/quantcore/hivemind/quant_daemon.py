@@ -15,6 +15,25 @@ import pickle
 import io
 
 import builtins
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[3]
+_VETO_FILE = Path(os.getenv("QUANTCORE_DATA_DIR", _ROOT / "data")) / "veto_count.json"
+
+
+def _increment_veto_count():
+    """Durable veto counter written atomically for the ops API to read."""
+    try:
+        count = 0
+        if _VETO_FILE.exists():
+            count = int(json.loads(_VETO_FILE.read_text()).get("vetoes", 0))
+        tmp = _VETO_FILE.with_suffix(".json.tmp")
+        _VETO_FILE.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({"vetoes": count + 1}))
+        os.replace(tmp, _VETO_FILE)
+    except Exception as e:
+        print(f"[SATELLITE] Veto counter write error: {e}")
+
 
 class _SafeUnpickler(pickle.Unpickler):
     """Restrict unpickling to tuples of floats only (the only format we write)."""
@@ -51,13 +70,14 @@ class HiveMindState(ctypes.Structure):
         ("statarb_pair_s2", ctypes.c_char * 16), ("cpp_timestamp", ctypes.c_uint64),
         ("portfolio_value", ctypes.c_double), ("total_slippage", ctypes.c_double),
         ("realized_pnl", ctypes.c_double), ("orders_sent", ctypes.c_uint32), ("orders_filled", ctypes.c_uint32),
+        ("simulated_pnl", ctypes.c_double),
     ]
 
 
 # ============================================================
 # STRUCT_VERIFICATION: Runtime guard against C++/Python drift
 # ============================================================
-_EXPECTED_STRUCT_SIZE = 597
+_EXPECTED_STRUCT_SIZE = 605
 _actual_size = ctypes.sizeof(HiveMindState)
 assert _actual_size == _EXPECTED_STRUCT_SIZE, (
     f"FATAL: HiveMindState size mismatch! "
@@ -83,7 +103,8 @@ assert HiveMindState.total_slippage.offset == 573, "total_slippage offset wrong"
 assert HiveMindState.realized_pnl.offset == 581, "realized_pnl offset wrong"
 assert HiveMindState.orders_sent.offset == 589, "orders_sent offset wrong"
 assert HiveMindState.orders_filled.offset == 593, "orders_filled offset wrong"
-print(f"[DAEMON] Struct verification PASSED ({_actual_size} bytes, 17 fields aligned)")
+assert HiveMindState.simulated_pnl.offset == 597, "simulated_pnl offset wrong"
+print(f"[DAEMON] Struct verification PASSED ({_actual_size} bytes, 18 fields aligned)")
 # ============================================================
 
 UNIVERSE = ["SPY", "IVV", "GLD", "IAU", "BTC-USD", "ETH-USD"]
@@ -183,7 +204,9 @@ def run_daemon():
                             _avg_sent = sum(x["sentiment_score"] for x in _news) / len(_news)
                             if best_pair['signal'] == 1 and _avg_sent < -0.5: veto_trade = True
                             if best_pair['signal'] == -1 and _avg_sent > 0.5: veto_trade = True
-                            if veto_trade: print(f"[SATELLITE VETO] Blocked trade. Signal: {best_pair['signal']}, Sentiment: {_avg_sent:.2f}")
+                            if veto_trade:
+                                print(f"[SATELLITE VETO] Blocked trade. Signal: {best_pair['signal']}, Sentiment: {_avg_sent:.2f}")
+                                _increment_veto_count()
                 except Exception as e:
                     print(f"[SATELLITE] Feed read error: {e}")
 
@@ -209,6 +232,7 @@ def run_daemon():
                 
                 cpp_slip = bridge.total_slippage
                 cpp_pnl = bridge.realized_pnl
+                cpp_simulated_pnl = bridge.simulated_pnl
                 cpp_orders = bridge.orders_sent
                 
                 with open("data/stat_arb_ui.json", "w") as f:
@@ -219,7 +243,8 @@ def run_daemon():
                         "active": True, "sequence": bridge.sequence,
                         "assets": [best_pair['s1'], best_pair['s2']], "weights": [0.5, 0.5],
                         "regime_vol": bridge.regime_vol, "cpp_slippage": cpp_slip,
-                        "cpp_pnl": cpp_pnl, "cpp_orders": cpp_orders,
+                        "cpp_pnl": cpp_pnl, "cpp_simulated_pnl": cpp_simulated_pnl,
+                        "cpp_orders": cpp_orders,
                         "py_timestamp": bridge.py_timestamp, "cpp_timestamp": bridge.cpp_timestamp
                     }, f)
             else:

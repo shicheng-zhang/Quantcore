@@ -132,7 +132,7 @@ async function loadPaperSymbols() {
         select.innerHTML = '<option value="">No symbols in database</option>';
         return;
     }
-    symbols.forEach(s => select.innerHTML += `<option value="${s}">${s}</option>`);
+    symbols.forEach(s => select.innerHTML += `<option value="${esc(s)}">${esc(s)}</option>`);
 }
 
 function setSide(side) {
@@ -165,7 +165,7 @@ async function submitOrder() {
             fb.innerHTML = `<span class="text-green-400">FILLED ${data.qty} @ $${data.fill_price} (Slip: ${data.slippage_bps} bps)</span>`;
             loadState();
         } else {
-            fb.innerHTML = `<span class="text-red-400">REJECTED: ${data.reason}</span>`;
+            fb.innerHTML = `<span class="text-red-400">REJECTED: ${esc(data.reason)}</span>`;
         }
     } catch(e) {
         fb.innerHTML = `<span class="text-red-400">Network Error</span>`;
@@ -218,7 +218,7 @@ async function loadState() {
 
                 posTable.innerHTML += `
                     <tr class="hover:bg-gray-700">
-                        <td class="px-4 py-2 font-bold">${sym}</td>
+                        <td class="px-4 py-2 font-bold">${esc(sym)}</td>
                         <td class="px-4 py-2 text-right">${qty}</td>
                         <td class="px-4 py-2 text-right">$${avg.toFixed(2)}</td>
                         <td class="px-4 py-2 text-right">$${mkt.toFixed(2)}</td>
@@ -250,8 +250,8 @@ async function loadState() {
                 fillsTable.innerHTML += `
                     <tr class="hover:bg-gray-700">
                         <td class="px-4 py-2 text-xs text-gray-400">${new Date(t[0]).toLocaleTimeString()}</td>
-                        <td class="px-4 py-2 font-bold">${t[1]}</td>
-                        <td class="px-4 py-2 ${t[2] === 'BUY' ? 'text-green-400' : 'text-red-400'}">${t[2]}</td>
+                        <td class="px-4 py-2 font-bold">${esc(t[1])}</td>
+                        <td class="px-4 py-2 ${t[2] === 'BUY' ? 'text-green-400' : 'text-red-400'}">${esc(t[2])}</td>
                         <td class="px-4 py-2 text-right">${t[3]}</td>
                         <td class="px-4 py-2 text-right">$${t[4].toFixed(2)}</td>
                         <td class="px-4 py-2 text-right text-gray-500">$${(t[4] - (t[4] * t[5]/10000)).toFixed(2)}</td>

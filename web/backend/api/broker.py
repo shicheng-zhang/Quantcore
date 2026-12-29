@@ -1,43 +1,49 @@
 """Broker endpoints: paper trading, Alpaca integration, autopilot control."""
 import asyncio
 import os
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from .. import state
+from ..runtime import degraded
 from ..schemas import PaperOrder, AlpacaCreds
 from ..security import require_control_access
 
 router = APIRouter(tags=["broker"])
 
+_EMPTY_PAPER_STATE = {"cash": 0, "initial_cash": 0, "positions": []}
+
 
 @router.get("/api/paper/state")
 async def get_paper_state():
+    if state.paper_broker is None:
+        return degraded("Paper broker", state=dict(_EMPTY_PAPER_STATE), trades=[])
     try:
-        if state.paper_broker is None:
-            return {"error": "Paper broker unavailable", "state": {"cash": 0, "initial_cash": 0, "positions": []}, "trades": []}
         s = await asyncio.to_thread(state.paper_broker.ledger.get_state)
         trades = await asyncio.to_thread(state.paper_broker.ledger.get_recent_trades)
         return {"state": s, "trades": trades}
     except Exception as e:
-        return {"error": str(e), "state": {"cash": 0, "initial_cash": 0, "positions": []}, "trades": []}
+        return degraded("Paper broker", str(e), state=dict(_EMPTY_PAPER_STATE), trades=[])
 
 
 @router.post("/api/paper/order")
 async def submit_paper_order(order: PaperOrder, _: None = Depends(require_control_access)):
+    if state.paper_broker is None:
+        return degraded("Paper broker", status="REJECTED", reason="Broker unavailable")
     try:
-        if state.paper_broker is None:
-            return {"status": "REJECTED", "reason": "Broker unavailable"}
+        mark = await asyncio.to_thread(state.get_mark_price, order.symbol)
         result = await asyncio.to_thread(
-            state.paper_broker.submit_order, order.symbol, order.side, order.qty, order.algo
+            state.paper_broker.submit_order, order.symbol, order.side, order.qty, order.algo, mark
         )
         if result.get("status") == "FILLED":
             asyncio.create_task(state.broadcast_tape(result))
         return result
     except Exception as e:
-        return {"status": "REJECTED", "reason": str(e)}
+        return degraded("Paper broker", str(e), status="REJECTED", reason=str(e))
 
 
 @router.post("/api/paper/reset")
 async def reset_paper_account(_: None = Depends(require_control_access)):
+    if state.paper_broker is None:
+        return degraded("Paper broker", status="ERROR")
     await asyncio.to_thread(state.paper_broker.ledger.reset_account)
     return {"status": "RESET"}
 
@@ -64,20 +70,37 @@ async def autopilot_status():
 # --- Alpaca (single definition — duplicate removed per release checklist #12) ---
 @router.post("/api/alpaca/config")
 async def config_alpaca(creds: AlpacaCreds, _: None = Depends(require_control_access)):
-    state.alpaca_broker.save_creds(creds.key_id, creds.secret_key, creds.base_url)
+    if state.alpaca_broker is None:
+        return degraded("Alpaca broker", status="ERROR")
+    try:
+        state.alpaca_broker.save_creds(creds.key_id, creds.secret_key, creds.base_url)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"status": "SAVED"}
 
 
 @router.get("/api/alpaca/status")
 async def alpaca_status():
+    if state.alpaca_broker is None:
+        return degraded("Alpaca broker", configured=False)
     if not state.alpaca_broker.is_configured():
         return {"configured": False}
-    acc = state.alpaca_broker.get_account()
+    try:
+        acc = await asyncio.to_thread(state.alpaca_broker.get_account)
+    except Exception as e:
+        return degraded("Alpaca broker", str(e), configured=True)
     if acc:
         return {"configured": True, "equity": acc.get("equity"), "buying_power": acc.get("buying_power")}
-    return {"configured": True, "error": "Failed to fetch account"}
+    return degraded("Alpaca broker", "Failed to fetch account", configured=True)
 
 
 @router.post("/api/alpaca/order")
 async def submit_alpaca_order(order: PaperOrder, _: None = Depends(require_control_access)):
-    return state.alpaca_broker.submit_order(order.symbol, order.side, order.qty, order.algo)
+    if state.alpaca_broker is None:
+        return degraded("Alpaca broker", status="REJECTED", reason="Alpaca broker unavailable")
+    try:
+        return await asyncio.to_thread(
+            state.alpaca_broker.submit_order, order.symbol, order.side, order.qty, order.algo
+        )
+    except Exception as e:
+        return degraded("Alpaca broker", str(e), status="REJECTED", reason=str(e))

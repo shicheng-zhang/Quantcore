@@ -1,4 +1,4 @@
-"""Execution & HFT endpoints: execution algos, Nexus engine, Ghost Exchange,
+"""Execution & simulation endpoints: execution algos, Nexus engine, Ghost Exchange,
 day trading desk, intraday backtester, tactical scanner, RL training."""
 import asyncio
 import json
@@ -6,11 +6,18 @@ import os
 import subprocess
 import sys
 import time
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Path
 from .. import state
-from ..schemas import ExecutionRequest, GhostRequest, PaperOrder
+from ..schemas import (
+    ExecutionRequest,
+    GhostRequest,
+    Interval,
+    PaperOrder,
+    Period,
+    SYMBOL_PATH_PATTERN,
+)
 from ..security import require_control_access
-from ..runtime import read_json, write_json_atomic
+from ..runtime import degraded, read_json, write_json_atomic
 
 router = APIRouter(tags=["execution"])
 
@@ -199,38 +206,46 @@ async def ghost_status():
 
 
 @router.get("/api/day_trading/analyze/{symbol}")
-async def analyze_intraday(symbol: str, interval: str = "5m", period: str = "5d"):
+async def analyze_intraday(
+    symbol: str = Path(pattern=SYMBOL_PATH_PATTERN),
+    interval: Interval = "5m",
+    period: Period = "5d",
+):
+    if state.day_trading_engine is None:
+        return degraded("Day trading engine")
     try:
-        if state.day_trading_engine is None:
-            return {"error": "Day trading engine unavailable"}
         return await asyncio.to_thread(state.day_trading_engine.analyze, symbol, interval, period)
     except Exception as e:
-        return {"error": str(e)}
+        return degraded("Day trading engine", str(e))
 
 
 @router.get("/api/intraday/backtest/{symbol}")
-async def run_intraday_backtest(symbol: str, interval: str = "5m"):
+async def run_intraday_backtest(
+    symbol: str = Path(pattern=SYMBOL_PATH_PATTERN),
+    interval: Interval = "5m",
+):
+    if state.intraday_bt is None:
+        return degraded("Intraday backtester")
     try:
-        if state.intraday_bt is None:
-            return {"error": "Backtester unavailable"}
         return await asyncio.to_thread(state.intraday_bt.run_orb, symbol, "5d", interval)
     except Exception as e:
-        return {"error": str(e)}
+        return degraded("Intraday backtester", str(e))
 
 
 @router.post("/api/day_trading/scalp")
 async def execute_scalp(order: PaperOrder, _: None = Depends(require_control_access)):
+    if state.paper_broker is None:
+        return degraded("Paper broker", status="REJECTED", reason="Broker unavailable")
     try:
-        if state.paper_broker is None:
-            return {"status": "REJECTED", "reason": "Broker unavailable"}
+        mark = await asyncio.to_thread(state.get_mark_price, order.symbol)
         result = await asyncio.to_thread(
-            state.paper_broker.submit_order, order.symbol, order.side, order.qty, "VWAP"
+            state.paper_broker.submit_order, order.symbol, order.side, order.qty, "VWAP", mark
         )
         if result.get("status") == "FILLED":
             asyncio.create_task(state.broadcast_tape(result))
         return result
     except Exception as e:
-        return {"status": "REJECTED", "reason": str(e)}
+        return degraded("Paper broker", str(e), status="REJECTED", reason=str(e))
 
 
 @router.get("/api/day_trading/alerts")
@@ -241,11 +256,11 @@ async def get_tactical_alerts():
         if not universe:
             return {"alerts": [], "timestamp": time.time(), "scanned": 0, "note": "No symbols in universe"}
         if state.tactical_engine is None:
-            return {"alerts": [], "timestamp": time.time(), "scanned": 0, "error": "Scanner unavailable"}
+            return degraded("Tactical scanner", alerts=[], timestamp=time.time(), scanned=0)
         alerts = await asyncio.to_thread(state.tactical_engine.scan_universe, universe)
         return {"alerts": alerts, "timestamp": time.time(), "scanned": len(universe)}
     except Exception as e:
-        return {"alerts": [], "timestamp": time.time(), "scanned": 0, "error": str(e)}
+        return degraded("Tactical scanner", str(e), alerts=[], timestamp=time.time(), scanned=0)
 
 
 @router.post("/api/rl/train")

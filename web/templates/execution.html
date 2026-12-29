@@ -61,7 +61,7 @@
 async function loadSymbols() {
     const symbols = await fetch('/api/symbols').then(r => r.json());
     const select = document.getElementById('exec-symbol');
-    symbols.forEach(s => select.innerHTML += `<option value="${s}">${s}</option>`);
+    symbols.forEach(s => select.innerHTML += `<option value="${esc(s)}">${esc(s)}</option>`);
 }
 
 async function runExecution() {

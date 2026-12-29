@@ -1,7 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstddef>
-#include <new>
+#include <memory>
 #include <mutex>
 
 namespace nexus {
@@ -14,9 +14,12 @@ class SPSCQueue {
     static_assert((Capacity & (Capacity - 1)) == 0, "Capacity must be a power of 2");
 
 public:
-    SPSCQueue() : head_(0), tail_(0) {}
+    // Buffer is heap-allocated so a large Capacity does not become a huge
+    // static object.
+    SPSCQueue() : head_(0), tail_(0), buffer_(std::make_unique<T[]>(Capacity)) {}
 
-    // Multi-producer safe: serializes concurrent pushes while consumer remains 100% lock-free
+    // Producer side is serialized with a mutex; consumer side is lock-free.
+    // (This is not a lock-free multi-producer queue.)
     bool push(const T& item) {
         std::lock_guard<std::mutex> lock(push_mutex_);
         const size_t current_tail = tail_.load(std::memory_order_relaxed);
@@ -27,7 +30,7 @@ public:
         return true;
     }
 
-    // Single consumer: strictly lock-free
+    // Single consumer: lock-free
     bool pop(T& item) {
         const size_t current_head = head_.load(std::memory_order_relaxed);
         if (current_head == tail_.load(std::memory_order_acquire)) return false; // Empty
@@ -41,7 +44,7 @@ private:
     // Pad atomics to ensure they sit on different cache lines
     alignas(CACHE_LINE_SIZE) std::atomic<size_t> head_;
     alignas(CACHE_LINE_SIZE) std::atomic<size_t> tail_;
-    T buffer_[Capacity];
+    std::unique_ptr<T[]> buffer_;
 };
 
 } // namespace nexus

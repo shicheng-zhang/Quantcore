@@ -1,3 +1,4 @@
+import hashlib
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
@@ -69,13 +70,16 @@ class IntradayEngine:
             if not df.empty and len(df) > 10:
                 if 'Datetime' in df.columns and 'Date' not in df.columns:
                     df.rename(columns={'Datetime': 'Date'}, inplace=True)
+                df.attrs['data_source'] = 'provider'
                 return df
         except Exception as e:
             logger.warning(f"Provider failed for {symbol}, using synthetic: {e}")
         return self._generate_synthetic(symbol, interval, period)
 
     def _generate_synthetic(self, symbol, interval, period):
-        np.random.seed(hash(symbol) % 2**32)
+        # Stable across processes: Python's hash() is salted per interpreter run.
+        seed = int.from_bytes(hashlib.sha256(symbol.upper().encode("utf-8")).digest()[:4], "big")
+        np.random.seed(seed)
         mins_per_day = 390
         days = 5 if "5d" in period else (2 if "2d" in period else 1)
         
@@ -119,6 +123,7 @@ class IntradayEngine:
             'Date': dates[:total_bars], 'Open': opens, 'High': highs,
             'Low': lows, 'Close': closes, 'Volume': volumes
         })
+        df.attrs['data_source'] = 'synthetic'
         return df
 
     def analyze(self, symbol, interval="5m", period="5d", macro_regime=None, apply_macro_gate=True):
@@ -296,6 +301,7 @@ class IntradayEngine:
 
         return _sanitize_for_json({
             "symbol": symbol, "dates": dates,
+            "data_source": df.attrs.get('data_source', 'provider'),
             "open": df['Open'].tolist(), "high": df['High'].tolist(),
             "low": df['Low'].tolist(), "close": df['Close'].tolist(),
             "vwap": df['VWAP'].tolist(), "rsi": df['RSI'].tolist(),

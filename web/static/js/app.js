@@ -3,6 +3,13 @@
 
 console.log('QuantCore 1.1 loaded');
 
+// Escape untrusted text (API data, RSS headlines) before inserting into HTML.
+function esc(v) {
+  if (v === null || v === undefined) return '';
+  return String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+window.esc = esc;
+
 // ——— Preferences (persisted) ———
 const QC = {
   store(key, val) { if (val === undefined) return JSON.parse(localStorage.getItem(key) || 'null'); localStorage.setItem(key, JSON.stringify(val)); },

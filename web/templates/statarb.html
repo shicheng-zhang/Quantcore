@@ -77,7 +77,7 @@ async function loadData() {
                 <div class="grid grid-cols-3 gap-4 text-center">
                     <div>
                         <p class="text-xs text-gray-400 uppercase">Pair</p>
-                        <p class="text-2xl font-bold text-white">${p.pair}</p>
+                        <p class="text-2xl font-bold text-white">${esc(p.pair)}</p>
                     </div>
                     <div>
                         <p class="text-xs text-gray-400 uppercase">Signal</p>
@@ -96,7 +96,7 @@ async function loadData() {
                 const zColor = Math.abs(tp.current_z) > 2 ? 'text-yellow-400 font-bold' : 'text-gray-300';
                 matrix.innerHTML += `
                     <tr class="hover:bg-gray-700">
-                        <td class="p-3 font-bold">${tp.pair}</td>
+                        <td class="p-3 font-bold">${esc(tp.pair)}</td>
                         <td class="p-3 ${tp.pvalue < 0.05 ? 'text-green-400' : 'text-red-400'}">${tp.pvalue.toFixed(4)}</td>
                         <td class="p-3">${tp.beta.toFixed(3)}</td>
                         <td class="p-3">${tp.half_life.toFixed(1)}</td>

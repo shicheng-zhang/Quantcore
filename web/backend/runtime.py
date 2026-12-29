@@ -7,6 +7,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
+from fastapi.responses import JSONResponse
+
 
 def read_json(path: str | Path, default: Any) -> Any:
     try:
@@ -25,3 +27,19 @@ def write_json_atomic(path: str | Path, value: Any) -> None:
         os.fsync(file.fileno())
         temporary = file.name
     os.replace(temporary, target)
+
+
+def degraded(component: str, detail: str | None = None, status_code: int = 503, **extra) -> JSONResponse:
+    """Non-2xx response for an unavailable component.
+
+    Keeps the ``error`` key (and any fallback fields) so existing dashboard
+    code can still read the body, while monitoring sees a failure status.
+    """
+    payload = {"error": detail or f"{component} unavailable", "degraded": True}
+    payload.update(extra)
+    return JSONResponse(status_code=status_code, content=payload)
+
+
+def degraded_list(status_code: int = 503) -> JSONResponse:
+    """Unavailable response for endpoints whose clients expect a JSON array."""
+    return JSONResponse(status_code=status_code, content=[])

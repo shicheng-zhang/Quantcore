@@ -44,11 +44,11 @@ async function loadFeed() {
                 newsCount++; totalSentiment += item.sentiment_score;
                 const color = item.sentiment_score > 0.2 ? 'text-green-400' : (item.sentiment_score < -0.2 ? 'text-red-400' : 'text-gray-400');
                 const icon = item.sentiment_score > 0.2 ? '📈' : (item.sentiment_score < -0.2 ? '📉' : '➖');
-                newsHTML += `<div class="bg-gray-900 p-3 rounded border-l-4 ${item.sentiment_score > 0.2 ? 'border-green-500' : (item.sentiment_score < -0.2 ? 'border-red-500' : 'border-gray-600')}"><div class="flex justify-between"><span class="text-sm text-gray-200 flex-1">${icon} ${item.headline}</span><span class="font-mono font-bold ${color} ml-2">${item.sentiment_score > 0 ? '+' : ''}${item.sentiment_score.toFixed(2)}</span></div></div>`;
+                newsHTML += `<div class="bg-gray-900 p-3 rounded border-l-4 ${item.sentiment_score > 0.2 ? 'border-green-500' : (item.sentiment_score < -0.2 ? 'border-red-500' : 'border-gray-600')}"><div class="flex justify-between"><span class="text-sm text-gray-200 flex-1">${icon} ${esc(item.headline)}</span><span class="font-mono font-bold ${color} ml-2">${item.sentiment_score > 0 ? '+' : ''}${item.sentiment_score.toFixed(2)}</span></div></div>`;
             } else if (item.type === 'WHALE_FLOW') {
                 const flowColor = item.net_flow_btc > 200 ? 'text-red-400' : (item.net_flow_btc < -200 ? 'text-green-400' : 'text-gray-400');
                 const signalBg = item.signal === 'SELL_PRESSURE' ? 'bg-red-900/50 text-red-300' : (item.signal === 'ACCUMULATION' ? 'bg-green-900/50 text-green-300' : 'bg-gray-700 text-gray-300');
-                whaleHTML += `<div class="bg-gray-900 p-3 rounded flex justify-between"><div><span class="font-bold text-white">🐋 ${item.asset} Flow</span><span class="ml-2 px-2 py-0.5 rounded text-xs font-bold ${signalBg}">${item.signal}</span></div><span class="font-mono font-bold ${flowColor}">${item.net_flow_btc > 0 ? '+' : ''}${item.net_flow_btc.toFixed(1)} BTC</span></div>`;
+                whaleHTML += `<div class="bg-gray-900 p-3 rounded flex justify-between"><div><span class="font-bold text-white">🐋 ${esc(item.asset)} Flow</span><span class="ml-2 px-2 py-0.5 rounded text-xs font-bold ${signalBg}">${esc(item.signal)}</span></div><span class="font-mono font-bold ${flowColor}">${item.net_flow_btc > 0 ? '+' : ''}${item.net_flow_btc.toFixed(1)} BTC</span></div>`;
             }
         });
         if (newsHTML) newsDiv.innerHTML = newsHTML;

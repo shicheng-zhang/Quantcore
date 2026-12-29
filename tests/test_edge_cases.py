@@ -31,15 +31,17 @@ def test_analytics_nan_sanitization():
 
 def test_paper_broker_slippage_calculation():
     """Paper broker correctly applies slippage based on algo."""
-    broker = PaperBroker(db_path=":memory:")
+    # Session rules off for determinism; concentration cap raised so this test
+    # measures slippage, not the risk gate.
+    broker = PaperBroker(db_path=":memory:", session_rules=False, risk_config={"max_position_pct": 1.0})
     
     # Market order should have higher slippage
-    res_market = broker.submit_order("AAPL", "BUY", 200, "MARKET")
+    res_market = broker.submit_order("AAPL", "BUY", 200, "MARKET", live_price=225.50)
     assert res_market["status"] == "FILLED"
     assert res_market["slippage_bps"] > 5.0
     
     # VWAP should have lower slippage
-    res_vwap = broker.submit_order("MSFT", "BUY", 200, "VWAP")
+    res_vwap = broker.submit_order("MSFT", "BUY", 200, "VWAP", live_price=420.10)
     assert res_vwap["status"] == "FILLED"
     assert res_vwap["slippage_bps"] < 5.0
     assert res_market["slippage_bps"] > res_vwap["slippage_bps"]

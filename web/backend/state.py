@@ -12,6 +12,7 @@ import asyncio
 
 # --- Singletons (populated by init_state) ---
 analytics = None
+analytics_degraded = False
 paper_broker = None
 satellite_engine = None
 time_machine = None
@@ -25,6 +26,25 @@ alpaca_broker = None
 
 # --- WebSocket trade tape ---
 TAPE_CLIENTS = []
+
+
+def get_mark_price(symbol: str):
+    """Latest close from the local cache first, then the live provider.
+
+    Returns None when no market price is available, so the caller can reject
+    the order instead of filling it against a fixed price.
+    """
+    try:
+        if analytics is None:
+            return None
+        df = analytics.fetch_live_data(symbol, "5d", "1d")
+        closes = df["Close"].dropna()
+        if closes.empty:
+            return None
+        price = float(closes.iloc[-1])
+        return price if price > 0 else None
+    except Exception:
+        return None
 
 
 async def broadcast_tape(data):
@@ -93,6 +113,8 @@ def init_state():
     tactical_engine = _safe("tactical_engine", lambda: IntradaySignalEngine()) if IntradaySignalEngine else None
     alpaca_broker = _safe("alpaca_broker", lambda: AlpacaBroker()) if AlpacaBroker else None
 
+    global analytics_degraded
+    analytics_degraded = analytics is None
     # If analytics failed, create a minimal stub so /api/* don't 500
     if analytics is None:
         class _StubAnalytics:
@@ -121,5 +143,7 @@ def close_state():
         except Exception:
             pass
     analytics = None
+    global analytics_degraded
+    analytics_degraded = False
     paper_broker = None
     TAPE_CLIENTS.clear()

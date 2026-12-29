@@ -1,88 +1,142 @@
 """Analytics endpoints: overview, symbols, trend, predictions, signals, performance."""
 import asyncio
 import re
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from .. import state
-from ..schemas import SymbolRequest
+from ..runtime import degraded, degraded_list
+from ..schemas import Interval, Period, SymbolRequest, SYMBOL_PATH_PATTERN
 from ..security import require_control_access
 
 router = APIRouter(tags=["analytics"])
 
 
+def _unavailable() -> bool:
+    return state.analytics is None or getattr(state, "analytics_degraded", False)
+
+
 @router.get("/api/overview")
 async def get_overview():
+    if _unavailable():
+        return degraded("Analytics", total_symbols=0, latest_prices={}, system_status="Degraded")
     try:
         return await asyncio.to_thread(state.analytics.get_overview)
     except Exception as e:
-        return {"error": str(e), "total_symbols": 0, "latest_prices": {}, "system_status": "Degraded"}
+        return degraded(
+            "Analytics", str(e), total_symbols=0, latest_prices={}, system_status="Degraded"
+        )
 
 
 @router.get("/api/symbols")
 async def get_symbols():
+    if _unavailable():
+        return degraded_list()
     try:
         return await asyncio.to_thread(state.analytics.get_symbols)
-    except Exception as e:
-        return []
+    except Exception:
+        return degraded_list()
 
 
 @router.get("/api/trend/{symbol}")
-async def get_trend(symbol: str, period: str = "1y", interval: str = "1d"):
+async def get_trend(
+    symbol: str = Path(pattern=SYMBOL_PATH_PATTERN),
+    period: Period = "1y",
+    interval: Interval = "1d",
+):
+    if _unavailable():
+        return degraded("Analytics", symbol=symbol)
     try:
         return await asyncio.to_thread(state.analytics.get_trend_analysis, symbol, period, interval)
     except Exception as e:
-        return {"error": str(e), "symbol": symbol}
+        return degraded("Analytics", str(e), symbol=symbol)
+
+
+# NOTE: /api/predictions/screener must be declared before /api/predictions/{symbol},
+# otherwise the path parameter route matches "screener" first.
+@router.get("/api/predictions/screener")
+async def get_prediction_screener(
+    interval: Interval = "1d",
+    period: Period = "1y",
+):
+    if _unavailable():
+        return degraded_list()
+    try:
+        return await asyncio.to_thread(state.analytics.get_prediction_screener, interval, period)
+    except Exception:
+        return degraded_list()
 
 
 @router.get("/api/predictions/{symbol}")
-async def get_predictions(symbol: str, period: str = "1y", interval: str = "1d"):
+async def get_predictions(
+    symbol: str = Path(pattern=SYMBOL_PATH_PATTERN),
+    period: Period = "1y",
+    interval: Interval = "1d",
+):
+    if _unavailable():
+        return degraded("Analytics", symbol=symbol)
     try:
         return await asyncio.to_thread(state.analytics.get_predictions, symbol, period, interval)
     except Exception as e:
-        return {"error": str(e)}
+        return degraded("Analytics", str(e), symbol=symbol)
 
 
 @router.get("/api/predictions/advanced/{symbol}")
-async def get_advanced_predictions(symbol: str, period: str = "1y", interval: str = "1d", horizon: int = 10):
+async def get_advanced_predictions(
+    symbol: str = Path(pattern=SYMBOL_PATH_PATTERN),
+    period: Period = "1y",
+    interval: Interval = "1d",
+    horizon: int = Query(default=10, ge=1, le=200),
+):
+    if _unavailable():
+        return degraded("Analytics", symbol=symbol)
     try:
-        return await asyncio.to_thread(state.analytics.get_advanced_predictions, symbol, period, interval, horizon)
+        return await asyncio.to_thread(
+            state.analytics.get_advanced_predictions, symbol, period, interval, horizon
+        )
     except Exception as e:
-        return {"error": str(e)}
+        return degraded("Analytics", str(e), symbol=symbol)
 
 
 @router.get("/api/predictions/review/{symbol}")
-async def get_prediction_review(symbol: str, period: str = "1y", interval: str = "1d", bars: int = 40):
+async def get_prediction_review(
+    symbol: str = Path(pattern=SYMBOL_PATH_PATTERN),
+    period: Period = "1y",
+    interval: Interval = "1d",
+    bars: int = Query(default=40, ge=1, le=500),
+):
+    if _unavailable():
+        return degraded("Analytics", symbol=symbol)
     try:
-        return await asyncio.to_thread(state.analytics.get_prediction_review, symbol, period, interval, bars)
+        return await asyncio.to_thread(
+            state.analytics.get_prediction_review, symbol, period, interval, bars
+        )
     except Exception as e:
-        return {"error": str(e)}
-
-
-@router.get("/api/predictions/screener")
-async def get_prediction_screener(interval: str = "1d", period: str = "1y"):
-    try:
-        return await asyncio.to_thread(state.analytics.get_prediction_screener, interval, period)
-    except Exception as e:
-        return {"error": str(e)}
+        return degraded("Analytics", str(e), symbol=symbol)
 
 
 @router.get("/api/signals")
 async def get_signals():
+    if _unavailable():
+        return degraded_list()
     try:
         return await asyncio.to_thread(state.analytics.get_recent_signals)
     except Exception:
-        return []
+        return degraded_list()
 
 
 @router.get("/api/performance")
 async def get_performance():
+    if _unavailable():
+        return degraded("Analytics", total_trades=0)
     try:
         return await asyncio.to_thread(state.analytics.get_performance_metrics)
     except Exception as e:
-        return {"error": str(e), "total_trades": 0}
+        return degraded("Analytics", str(e), total_trades=0)
 
 
 @router.post("/api/symbols")
 async def add_symbol(req: SymbolRequest, _: None = Depends(require_control_access)):
+    if _unavailable():
+        return degraded("Analytics")
     try:
         await asyncio.to_thread(state.analytics.add_symbol, req.symbol)
         return {"status": "success", "symbol": req.symbol.upper()}
@@ -92,6 +146,8 @@ async def add_symbol(req: SymbolRequest, _: None = Depends(require_control_acces
 
 @router.delete("/api/symbols/{symbol}")
 async def remove_symbol(symbol: str, _: None = Depends(require_control_access)):
+    if _unavailable():
+        return degraded("Analytics")
     try:
         if not re.fullmatch(r"[A-Za-z0-9._-]{1,16}", symbol):
             raise ValueError("Invalid symbol")

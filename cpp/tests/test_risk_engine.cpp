@@ -263,6 +263,67 @@ int test_trade_counters_reset_on_new_day() {
     return 0;
 }
 
+// A MARKET order has no limit_price; the caller supplies the mark as reference_price.
+int test_market_order_with_reference_price_approved() {
+    EventBus bus;
+    RiskEngine engine(make_config(), bus);
+    auto pf = make_portfolio(BEFORE_DEADLINE_NS);
+
+    Order o = make_order(Side::BUY, 10);
+    o.limit_price = std::nullopt;
+    auto res = engine.check_order(o, pf, 100.0);
+    CHECK(res.decision == RiskDecision::APPROVE);
+    return 0;
+}
+
+int test_market_order_concentration_uses_reference_price() {
+    EventBus bus;
+    RiskEngine engine(make_config(), bus);
+    auto pf = make_portfolio(BEFORE_DEADLINE_NS);  // equity 100k, 5% cap = 5k
+
+    Order o = make_order(Side::BUY, 100);
+    o.limit_price = std::nullopt;
+    // 100 * 100 = 10k > 5k cap: must be rejected even without a limit price
+    auto res = engine.check_order(o, pf, 100.0);
+    CHECK(res.decision == RiskDecision::REJECT);
+    CHECK(res.reason.find("exceeds limit") != std::string::npos);
+    return 0;
+}
+
+// UTC timestamps must be converted to exchange local time before comparing
+// against the flat deadline. 20:00 UTC = 15:00 EST (UTC-5), before 15:55.
+int test_tz_offset_shifts_flat_deadline() {
+    constexpr int64_t TS_2000_UTC = 20 * 3600 * NS_PER_SEC;
+    auto pf = make_portfolio(TS_2000_UTC);
+
+    EventBus bus_et;
+    RiskConfig cfg = make_config();
+    cfg.tz_offset_minutes = -300;  // EST
+    RiskEngine et_engine(cfg, bus_et);
+    CHECK(et_engine.check_order(make_order(Side::BUY, 10), pf).decision == RiskDecision::APPROVE);
+
+    EventBus bus_utc;
+    RiskEngine utc_engine(make_config(), bus_utc);  // offset 0: treats 20:00 as local
+    CHECK(utc_engine.check_order(make_order(Side::BUY, 10), pf).decision == RiskDecision::REJECT);
+    return 0;
+}
+
+int test_record_order_filled_counts_toward_daily_limit() {
+    EventBus bus;
+    RiskConfig cfg = make_config();
+    cfg.max_trades_per_day = 2;
+    RiskEngine engine(cfg, bus);
+    auto pf = make_portfolio(BEFORE_DEADLINE_NS);
+
+    engine.record_order_filled(BEFORE_DEADLINE_NS);
+    engine.record_order_filled(BEFORE_DEADLINE_NS);
+    CHECK(engine.trades_today() == 2);
+    auto res = engine.check_order(make_order(Side::BUY, 10), pf);
+    CHECK(res.decision == RiskDecision::REJECT);
+    CHECK(res.reason.find("Max trades per day") != std::string::npos);
+    return 0;
+}
+
 }  // namespace
 
 int main() {
@@ -281,6 +342,10 @@ int main() {
     failed += test_daily_loss_halt();
     failed += test_invalid_order_rejected();
     failed += test_trade_counters_reset_on_new_day();
+    failed += test_market_order_with_reference_price_approved();
+    failed += test_market_order_concentration_uses_reference_price();
+    failed += test_tz_offset_shifts_flat_deadline();
+    failed += test_record_order_filled_counts_toward_daily_limit();
 
     if (failed) {
         std::cerr << failed << " test(s) FAILED" << std::endl;

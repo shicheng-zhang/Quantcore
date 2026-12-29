@@ -60,6 +60,31 @@ def test_process_restart_is_not_reported_as_corruption(tmp_path):
     assert r["valid"] is True
 
 
+def test_planned_rotation_is_not_reported_as_corruption(tmp_path):
+    """After a 50 MB rotation the new file starts from the rotation marker."""
+    from web.backend.api.ops import LEDGER_ROTATION_MARKER
+
+    p = tmp_path / "ledger.bin"
+    out = b""
+    head = LEDGER_SEED
+    for i in range(10):
+        curr = 0x1111000000000000 + i
+        out += ENTRY.pack(i + 1, 1000 + i, head, curr)
+        head = curr
+    head = LEDGER_ROTATION_MARKER
+    for i in range(5):
+        curr = 0x2222000000000000 + i
+        out += ENTRY.pack(i + 1, 9000 + i, head, curr)
+        head = curr
+    p.write_bytes(out)
+
+    r = _verify_ledger_file(str(p))
+    assert r["entries"] == 15
+    assert r["rotations"] == 1
+    assert r["chain_breaks"] == 0
+    assert r["valid"] is True
+
+
 def test_second_writer_process_is_detected(tmp_path):
     """The bug the route previously missed: two processes, one file.
 

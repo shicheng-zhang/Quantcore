@@ -1,4 +1,5 @@
 import time
+from ..paths import EQUITY_DIR
 from ..research.validation import ResearchValidator
 from ..replay.time_machine import TimeMachine
 from ..research.backtester import Backtester
@@ -8,7 +9,7 @@ class RiskCommittee:
         self.tm = TimeMachine()
         self.bt = Backtester()
 
-    def evaluate_strategy(self, strategy_name, observed_sr, num_trials, universe):
+    def evaluate_strategy(self, strategy_name, observed_sr, num_trials, universe, n_obs=None):
         results = {
             "strategy": strategy_name,
             "tests": [],
@@ -24,20 +25,21 @@ class RiskCommittee:
             return results
 
         # TEST 1: The Overfit Check (Statistical Significance)
-        # Estimate T as 2 years * annualization_factor (504 obs for daily), pass explicitly for correct Lo variance.
-        # Caller should provide n_obs; we fallback to 504* (annual_factor/252) as legacy.
-        n_obs = 504  # default 2y daily; overridden if universe data available
-        try:
-            # Try to infer from universe history length if data exists
-            import os
-            cache_files = [f for f in os.listdir("data/raw/equities") if f.endswith(".parquet")] if os.path.exists("data/raw/equities") else []
-            if cache_files:
-                # Use first file length as proxy, fallback to 504
+        # n_obs is the number of return observations behind observed_sr. The
+        # caller should pass it; if omitted, infer from the longest available
+        # universe parquet, and fall back to 504 (2 years daily) only if none.
+        if n_obs is None:
+            n_obs = 504
+            try:
                 import polars as pl
-                sample = pl.read_parquet(f"data/raw/equities/{cache_files[0]}")
-                n_obs = max(30, len(sample))
-        except Exception:
-            pass
+                for sym in universe:
+                    path = EQUITY_DIR / f"{sym}.parquet"
+                    if path.is_file():
+                        n_obs = max(30, len(pl.read_parquet(path)))
+                        break
+            except Exception:
+                pass
+        n_obs = int(n_obs)
         dsr = ResearchValidator.deflated_sharpe_ratio(observed_sr, num_trials, num_observations=n_obs)
         test1 = {"name": "Deflated Sharpe Ratio (Overfit Check)", "status": "PASS", "detail": f"Prob Real: {dsr['dsr_probability']*100:.1f}% | Threshold SR: {dsr['expected_max_sr_noise']:.2f} (from {num_trials} trials, T={n_obs})"}
         if not dsr["is_significant"]:
@@ -51,10 +53,20 @@ class RiskCommittee:
         # TEST 2: The Black Swan Check (Tail Risk) — STRATEGY-AWARE
         # Old logic was rigged: synthetic random equity with fixed seed 42 always -49.52% → always < -20% → always REJECT
         # New: try to stress the ACTUAL strategy returns via backtest; fallback to synthetic with recalibrated thresholds
+        # Backtests are cached so TEST 2 and TEST 3 share the same 5 bps run.
+        bt_cache = {}
+
+        def _backtest(slippage_bps):
+            if slippage_bps not in bt_cache:
+                bt_cache[slippage_bps] = self.bt.run_cross_sectional_momentum(
+                    universe, lookback=60, slippage_bps=slippage_bps
+                )
+            return bt_cache[slippage_bps]
+
         strategy_returns = None
         try:
             # Attempt to get actual strategy returns from backtester (same universe/lookback)
-            tmp_bt = self.bt.run_cross_sectional_momentum(universe, lookback=60, slippage_bps=5.0)
+            tmp_bt = _backtest(5.0)
             if "error" not in tmp_bt and "equity" in tmp_bt and len(tmp_bt["equity"]) > 50:
                 # Convert equity curve to returns
                 import numpy as np
@@ -89,8 +101,8 @@ class RiskCommittee:
         # is often negative even at 5bps (-4.6% in audit), so friction test punished the market, not the execution.
         # New: compare 15bps vs 5bps and check slippage drag, not absolute profitability.
         try:
-            bt_5 = self.bt.run_cross_sectional_momentum(universe, lookback=60, slippage_bps=5.0)
-            bt_15 = self.bt.run_cross_sectional_momentum(universe, lookback=60, slippage_bps=15.0)
+            bt_5 = _backtest(5.0)
+            bt_15 = _backtest(15.0)
             if "error" in bt_5 or "error" in bt_15:
                 test3 = {"name": "High-Friction Slippage (15 bps)", "status": "FAIL", "detail": f"Backtest error: {bt_5.get('error', bt_15.get('error'))}"}
                 results["verdict"] = "REJECTED"

@@ -6,11 +6,11 @@ import os
 import subprocess
 import sys
 import numpy as np
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from .. import state
 from ..schemas import GauntletRequest
 from ..security import require_control_access
-from ..runtime import read_json
+from ..runtime import degraded, read_json
 
 router = APIRouter(tags=["infra"])
 
@@ -54,13 +54,13 @@ async def statarb_status():
 # --- TIME MACHINE ---
 @router.post("/api/time_machine/run")
 async def run_time_machine(req: dict, _: None = Depends(require_control_access)):
+    if state.time_machine is None:
+        return degraded("Time machine")
     try:
-        if state.time_machine is None:
-            return {"error": "Time machine unavailable"}
         scenario = req.get("scenario", "2022_crypto_winter")
         return await asyncio.to_thread(state.time_machine.run_stress_test, scenario)
     except Exception as e:
-        return {"error": str(e)}
+        return degraded("Time machine", str(e))
 
 
 @router.get("/api/time_machine/report")
@@ -74,12 +74,12 @@ async def get_tm_report():
 # --- MACRO DESK ---
 @router.get("/api/macro/state")
 async def get_macro_state():
+    if state.macro_engine is None:
+        return degraded("Macro engine", regime="RISK-ON", vix=0, us10y=0, dxy=0)
     try:
-        if state.macro_engine is None:
-            return {"error": "Macro engine unavailable", "regime": "RISK-ON", "vix": 0, "us10y": 0, "dxy": 0}
         return state.macro_engine.get_regime()
     except Exception as e:
-        return {"error": str(e), "regime": "RISK-ON"}
+        return degraded("Macro engine", str(e), regime="RISK-ON")
 
 
 # --- SATELLITE LAYER (ALT DATA) ---
@@ -99,16 +99,23 @@ async def get_alt_feed():
 
 # --- VOLATILITY DESK ---
 @router.get("/api/vol/surface")
-async def get_vol_surface(spot: float = 65000.0, iv: float = 0.45):
+async def get_vol_surface(
+    spot: float = Query(65000.0, gt=0, le=1e9),
+    iv: float = Query(0.45, gt=0, le=10),
+):
     try:
         from python.quantcore.vol.black_scholes import VolSurface
         return VolSurface.generate_surface(spot, iv)
     except Exception as e:
-        return {"error": str(e)}
+        return degraded("Volatility desk", str(e), spot=spot, iv=iv)
 
 
 @router.get("/api/vol/chain")
-async def get_options_chain(spot: float = 65000.0, iv: float = 0.45, T_days: int = 30):
+async def get_options_chain(
+    spot: float = Query(65000.0, gt=0, le=1e9),
+    iv: float = Query(0.45, gt=0, le=10),
+    T_days: int = Query(30, ge=1, le=3650),
+):
     try:
         from python.quantcore.vol.black_scholes import BlackScholes
         T = T_days / 365.0
@@ -127,33 +134,33 @@ async def get_options_chain(spot: float = 65000.0, iv: float = 0.45, T_days: int
             })
         return {"spot": spot, "T_days": T_days, "chain": chain}
     except Exception as e:
-        return {"error": str(e), "spot": spot, "T_days": T_days, "chain": []}
+        return degraded("Volatility desk", str(e), spot=spot, T_days=T_days, chain=[])
 
 
 # --- ALPHA DECAY MONITOR (MLOps) ---
 @router.get("/api/mlops/health")
 async def get_model_health():
+    if state.decay_monitor is None:
+        return degraded("Decay monitor", models=[], history=[])
     try:
-        if state.decay_monitor is None:
-            return {"error": "Decay monitor unavailable", "models": [], "history": []}
         results, history = await asyncio.to_thread(state.decay_monitor.evaluate_models)
         return {"models": results, "history": history}
     except Exception as e:
-        return {"error": str(e), "models": [], "history": []}
+        return degraded("Decay monitor", str(e), models=[], history=[])
 
 
 # --- RISK COMMITTEE GAUNTLET ---
 @router.post("/api/risk/gauntlet")
 async def run_gauntlet_api(req: GauntletRequest, _: None = Depends(require_control_access)):
+    if state.risk_committee is None:
+        return degraded("Risk committee")
     try:
-        if state.risk_committee is None:
-            return {"error": "Risk committee unavailable"}
         return await asyncio.to_thread(
             state.risk_committee.evaluate_strategy,
             req.strategy_name, req.observed_sr, req.num_trials, req.universe
         )
     except Exception as e:
-        return {"error": str(e)}
+        return degraded("Risk committee", str(e))
 
 
 # --- SEED GUARD (AUTO-RESEED) ---

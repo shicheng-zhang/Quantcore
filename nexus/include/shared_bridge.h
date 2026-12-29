@@ -24,9 +24,10 @@ struct HiveMindState {
     uint64_t cpp_timestamp;
     double portfolio_value;
     double total_slippage;
-    double realized_pnl;
+    double realized_pnl;      // modeled costs (slippage) booked against the portfolio
     uint32_t orders_sent;
     uint32_t orders_filled;
+    double simulated_pnl;     // heuristic statarb convergence estimate, NOT a trade result
 };
 
 // CRITICAL: Compile-time verification that struct layout matches Python ctypes.
@@ -49,8 +50,9 @@ struct HiveMindState {
 //   [581] realized_pnl    double  (8)
 //   [589] orders_sent     uint32  (4)
 //   [593] orders_filled   uint32  (4)
-//   TOTAL = 597 bytes
-static_assert(sizeof(HiveMindState) == 597,
+//   [597] simulated_pnl   double  (8)
+//   TOTAL = 605 bytes
+static_assert(sizeof(HiveMindState) == 605,
     "HiveMindState size mismatch! Python ctypes struct is out of sync. "
     "Update python/quantcore/hivemind/quant_daemon.py to match.");
 

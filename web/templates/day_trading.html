@@ -21,6 +21,7 @@
             <option value="2d">2 Days</option>
             <option value="5d" selected>5 Days</option>
         </select>
+        <span id="data-source-badge" class="hidden px-2 py-1 rounded text-xs font-bold bg-yellow-900 text-yellow-300" title="Provider failed; bars are generated synthetic data">SYNTHETIC DATA</span>
         <button onclick="loadChart()" class="bg-orange-600 hover:bg-orange-500 px-4 py-2 rounded-lg font-bold text-sm text-white shadow">Refresh</button>
         <button onclick="exportChart()" class="qc-icon-btn !w-auto px-3 gap-1" title="Export chart data (Y)">⤓</button>
         <a href="/predictions" class="bg-purple-600 hover:bg-purple-500 px-3 py-2 rounded-lg font-bold text-sm text-white flex items-center gap-1 shadow">
@@ -117,7 +118,7 @@ async function loadSymbols() {
         return;
     }
     symbols.forEach(s => {
-        select.innerHTML += `<option value="${s}">${s}</option>`;
+        select.innerHTML += `<option value="${esc(s)}">${esc(s)}</option>`;
     });
     loadChart();
 }
@@ -130,6 +131,9 @@ async function loadChart() {
     
     const data = await fetch(`/api/day_trading/analyze/${sym}?interval=${interval}&period=${period}`).then(r => r.json());
     if (data.error) { alert(data.error); return; }
+
+    const srcBadge = document.getElementById('data-source-badge');
+    if (srcBadge) srcBadge.classList.toggle('hidden', data.data_source !== 'synthetic');
 
     document.getElementById('kpi-price').innerText = `$${data.last_close.toFixed(2)}`;
     document.getElementById('kpi-orb-high').innerText = data.orb_high ? `$${data.orb_high.toFixed(2)}` : '-';
@@ -205,14 +209,14 @@ async function scanTactical() {
             const btnClass = a.action === 'LONG' ? 'bg-green-700 hover:bg-green-600' : 'bg-red-700 hover:bg-red-600';
             tbody.innerHTML += `
                 <tr class="hover:bg-gray-700">
-                    <td class="px-4 py-2 font-bold">${a.symbol}</td>
-                    <td class="px-4 py-2 ${colorClass} font-bold">${a.type}</td>
+                    <td class="px-4 py-2 font-bold">${esc(a.symbol)}</td>
+                    <td class="px-4 py-2 ${colorClass} font-bold">${esc(a.type)}</td>
                     <td class="px-4 py-2 text-right">$${a.price}</td>
                     <td class="px-4 py-2 text-right text-gray-400">$${a.level}</td>
                     <td class="px-4 py-2 text-right ${a.rsi > 70 ? 'text-red-400' : (a.rsi < 30 ? 'text-green-400' : 'text-white')}">${a.rsi}</td>
                     <td class="px-4 py-2 text-right">${a.atr}</td>
                     <td class="px-4 py-2 text-right ${a.vol_ratio > 1.5 ? 'text-yellow-400 font-bold' : ''}">${a.vol_ratio}x</td>
-                    <td class="px-4 py-2 text-center"><button class="${btnClass} px-2 py-1 rounded text-xs font-bold">SCALP ${a.action}</button></td>
+                    <td class="px-4 py-2 text-center"><button class="${btnClass} px-2 py-1 rounded text-xs font-bold">SCALP ${esc(a.action)}</button></td>
                 </tr>
             `;
         });
@@ -232,7 +236,7 @@ async function runIntradayBacktest() {
         if(!outDiv) return;
         
         if (res.error) {
-            outDiv.innerHTML = `<p class="text-red-400">${res.error}</p>`;
+            outDiv.innerHTML = `<p class="text-red-400">${esc(res.error)}</p>`;
         } else {
             const color = res.net_pnl >= 0 ? 'text-green-400' : 'text-red-400';
             outDiv.innerHTML = `
@@ -243,7 +247,7 @@ async function runIntradayBacktest() {
                 </div>
                 <h4 class="text-sm font-bold text-gray-300 mt-4 mb-2">Recent Setups:</h4>
                 <ul class="text-xs text-gray-400 space-y-1">
-                    ${res.trades.map(t => `<li>${t.date} | ${t.direction} | Entry: $${t.entry.toFixed(2)} | P&L: <span class="${t.pnl > 0 ? 'text-green-400' : 'text-red-400'}">$${t.pnl.toFixed(2)}</span></li>`).join('')}
+                    ${res.trades.map(t => `<li>${esc(t.date)} | ${esc(t.direction)} | Entry: $${t.entry.toFixed(2)} | P&L: <span class="${t.pnl > 0 ? 'text-green-400' : 'text-red-400'}">$${t.pnl.toFixed(2)}</span></li>`).join('')}
                 </ul>
             `;
         }
@@ -271,7 +275,7 @@ async function executeScalp(side) {
         if (res.status === 'FILLED') {
             fb.innerHTML = `<span class="text-green-400">SCALP FILLED ${res.qty} @ $${res.fill_price}</span>`;
         } else {
-            fb.innerHTML = `<span class="text-red-400">REJECTED: ${res.reason}</span>`;
+            fb.innerHTML = `<span class="text-red-400">REJECTED: ${esc(res.reason)}</span>`;
         }
     } catch(e) {
         fb.innerHTML = `<span class="text-red-400">NETWORK ERROR</span>`;

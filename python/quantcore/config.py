@@ -3,6 +3,8 @@ from pathlib import Path
 import os
 import yaml
 from pydantic import BaseModel, Field
+from .paths import REPO_ROOT
+from pathlib import Path
 
 
 class SystemConfig(BaseModel):
@@ -40,7 +42,12 @@ class QuantCoreConfig(BaseModel):
     execution: ExecutionConfig = Field(default_factory=ExecutionConfig)
 
 
-def load_config(path: str = "config/system.yaml") -> QuantCoreConfig:
+def load_config(path: str | None = None) -> QuantCoreConfig:
+    if path is None:
+        # Honour a config/system.yaml in the current directory (tests, operators),
+        # else fall back to the repository copy so any launch directory works.
+        cwd_config = Path.cwd() / "config" / "system.yaml"
+        path = str(cwd_config if cwd_config.is_file() else REPO_ROOT / "config" / "system.yaml")
     with open(path, encoding="utf-8") as file:
         config = QuantCoreConfig.model_validate(yaml.safe_load(file) or {})
     # Environment overrides are explicit, useful for local operations, and do

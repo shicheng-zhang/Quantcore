@@ -3,15 +3,17 @@ import polars as pl
 import numpy as np
 import logging
 import math
+from ..paths import EQUITY_DIR, DATA_DIR
 
 def _sanitize(obj):
+    """Recursively replace NaN/Inf with None (never report them as 0.0)."""
     if isinstance(obj, dict):
         return {k: _sanitize(v) for k, v in obj.items()}
     elif isinstance(obj, list):
         return [_sanitize(x) for x in obj]
     elif isinstance(obj, (float, np.floating)):
         if math.isnan(obj) or math.isinf(obj):
-            return 0.0
+            return None
         return float(obj)
     elif isinstance(obj, (int, np.integer)):
         return int(obj)
@@ -24,7 +26,7 @@ from datetime import datetime
 
 class Backtester:
     def __init__(self):
-        self.data_dir = "data/raw/equities"
+        self.data_dir = str(EQUITY_DIR)
 
     def _normalize_date(self, df):
         """Safely strips timezone info to prevent Polars join collisions."""

@@ -111,11 +111,11 @@ async function loadSignals() {
         listDiv.innerHTML += `
             <div class="bg-gray-700 p-4 rounded border-l-4 ${sig.correlation > 0 ? 'border-blue-500' : 'border-red-500'}">
                 <div class="flex justify-between mb-2">
-                    <span class="font-bold text-lg">${sig.source} → ${sig.target}</span>
+                    <span class="font-bold text-lg">${esc(sig.source)} → ${esc(sig.target)}</span>
                     <span class="text-sm ${color}">${relation}</span>
                 </div>
                 <p class="text-gray-300">
-                    <span class="font-mono text-yellow-400">${sig.source}</span> leads by
+                    <span class="font-mono text-yellow-400">${esc(sig.source)}</span> leads by
                     <span class="font-bold text-white">${Math.abs(sig.lag_hours)} hours</span>.
                 </p>
                 <p class="text-xs text-gray-400 mt-1">Correlation: ${sig.correlation.toFixed(3)}</p>

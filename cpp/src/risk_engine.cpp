@@ -3,34 +3,43 @@
 #include <cmath>
 
 namespace quantcore {
+    namespace {
+        constexpr int64_t NS_PER_DAY = 86400LL * 1000000000LL;
+        constexpr int64_t NS_PER_MIN = 60LL * 1000000000LL;
+    }
+
     RiskEngine::RiskEngine(const RiskConfig& config, EventBus& bus) : config_(config), bus_(bus) {}
 
-    double RiskEngine::get_position_notional(const PortfolioSnapshot& portfolio, const std::string& symbol) const {
-        for (const auto& pos : portfolio.positions) {
-            if (pos.symbol == symbol) {
-                return std::abs(pos.quantity * pos.average_cost);
-            }
-        }
-        return 0.0;
+    int64_t RiskEngine::local_timestamp_ns(int64_t timestamp_ns) const {
+        return timestamp_ns + static_cast<int64_t>(config_.tz_offset_minutes) * NS_PER_MIN;
+    }
+
+    int64_t RiskEngine::local_day(int64_t timestamp_ns) const {
+        int64_t local = local_timestamp_ns(timestamp_ns);
+        int64_t day = local / NS_PER_DAY;
+        if (local < 0 && local % NS_PER_DAY != 0) --day;  // floor division
+        return day;
     }
 
     bool RiskEngine::is_outside_session(int64_t timestamp_ns) const {
         if (config_.session_start_ns == 0 || config_.session_end_ns == 0) return false;
-        // Extract time-of-day in ET (assume timestamp is ET-aligned; production should use tz conversion)
-        int64_t day_ns = timestamp_ns % (86400LL * 1000000000LL);
+        // Convert UTC to exchange local time before taking time-of-day.
+        int64_t day_ns = local_timestamp_ns(timestamp_ns) % NS_PER_DAY;
+        if (day_ns < 0) day_ns += NS_PER_DAY;
         return day_ns < config_.session_start_ns || day_ns > config_.session_end_ns;
     }
 
     bool RiskEngine::is_flat_deadline(int64_t timestamp_ns) const {
         if (config_.flat_deadline_ns == 0) return false;
-        int64_t day_ns = timestamp_ns % (86400LL * 1000000000LL);
+        int64_t day_ns = local_timestamp_ns(timestamp_ns) % NS_PER_DAY;
+        if (day_ns < 0) day_ns += NS_PER_DAY;
         return day_ns >= config_.flat_deadline_ns;
     }
 
     void RiskEngine::record_trade_result(bool was_win, [[maybe_unused]] const std::string& symbol, int64_t timestamp_ns) {
         std::lock_guard<std::mutex> lock(mutex_);
-        // Reset daily counters on new day
-        int64_t day = timestamp_ns / (86400LL * 1000000000LL);
+        // Reset daily counters on new day (exchange local day)
+        int64_t day = local_day(timestamp_ns);
         if (day != last_trade_day_ns_) {
             trades_today_ = 0;
             consecutive_losses_ = 0;
@@ -44,7 +53,18 @@ namespace quantcore {
         }
     }
 
-    RiskResult RiskEngine::check_order(const Order& order, const PortfolioSnapshot& portfolio) {
+    void RiskEngine::record_order_filled(int64_t timestamp_ns) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        int64_t day = local_day(timestamp_ns);
+        if (day != last_trade_day_ns_) {
+            trades_today_ = 0;
+            consecutive_losses_ = 0;
+            last_trade_day_ns_ = day;
+        }
+        trades_today_++;
+    }
+
+    RiskResult RiskEngine::check_order(const Order& order, const PortfolioSnapshot& portfolio, double reference_price) {
         std::lock_guard<std::mutex> lock(mutex_);
         if (halted_.load()) return {RiskDecision::REJECT, "Trading halted"};
         // Session checks first
@@ -96,10 +116,10 @@ namespace quantcore {
                 }
             }
         }
-        // Daily reset: detect new day via timestamp (86400s = 86400e9 ns)
+        // Daily reset: detect new day via timestamp (exchange local day)
         if (portfolio.timestamp_ns > 0 && day_start_date_ns_ > 0) {
-            int64_t day_now = portfolio.timestamp_ns / (86400LL * 1000000000LL);
-            int64_t day_start = day_start_date_ns_ / (86400LL * 1000000000LL);
+            int64_t day_now = local_day(portfolio.timestamp_ns);
+            int64_t day_start = local_day(day_start_date_ns_);
             if (day_now != day_start) {
                 day_start_equity_ = portfolio.total_equity > 0 ? portfolio.total_equity : day_start_equity_;
                 session_start_equity_ = portfolio.total_equity > 0 ? portfolio.total_equity : session_start_equity_;
@@ -118,20 +138,24 @@ namespace quantcore {
         if (daily_loss_pct >= config_.max_daily_loss_pct) { halt("Daily loss limit"); return {RiskDecision::HALT_TRADING, "Daily loss"}; }
         double intraday_loss_pct = (session_start_equity_ > 0) ? (session_start_equity_ - portfolio.total_equity) / session_start_equity_ : 0.0;
         if (intraday_loss_pct >= config_.max_intraday_loss_pct) { halt("Intraday loss limit"); return {RiskDecision::HALT_TRADING, "Intraday loss"}; }
-        if (!order.limit_price.has_value() || *order.limit_price <= 0) {
+        // Reference price: explicit mark first (for MARKET orders), else limit price.
+        const double ref_price = reference_price > 0.0
+            ? reference_price
+            : (order.limit_price.has_value() ? *order.limit_price : 0.0);
+        if (ref_price <= 0.0) {
             return {RiskDecision::REJECT, "Missing market price for risk check"};
         }
-        // Post-trade concentration. Work in signed share counts so covering a
-        // short is recognised as *reducing* exposure: the previous version took
-        // abs(quantity * avg_cost) for the existing side, so buying back a short
-        // position was charged as if it added a second long position.
+        // Post-trade concentration at the current reference price. Work in signed
+        // share counts so covering a short is recognised as *reducing* exposure:
+        // the previous version took abs(quantity * avg_cost) for the existing side,
+        // so buying back a short position was charged as if it added a new long.
         double held_qty = 0.0;
         for (auto& p : portfolio.positions) {
             if (p.symbol == order.symbol) { held_qty = p.quantity; break; }
         }
         const double order_qty = (order.side == Side::BUY ? 1.0 : -1.0) * order.quantity;
         const double post_trade_qty = held_qty + order_qty;
-        const double post_trade_notional = std::abs(post_trade_qty * *order.limit_price);
+        const double post_trade_notional = std::abs(post_trade_qty * ref_price);
 
         double concentration = portfolio.total_equity > 0 ? post_trade_notional / portfolio.total_equity : 0.0;
         if (portfolio.total_equity > 0 && concentration > config_.max_position_pct) {
@@ -153,7 +177,7 @@ namespace quantcore {
         if (peak_equity_ > 0 && ((peak_equity_ - snapshot.total_equity) / peak_equity_) >= config_.max_drawdown_pct) halt("Max drawdown");
         // Reset daily trade counters if new day detected in snapshot
         if (snapshot.timestamp_ns > 0) {
-            int64_t day = snapshot.timestamp_ns / (86400LL * 1000000000LL);
+            int64_t day = local_day(snapshot.timestamp_ns);
             if (last_trade_day_ns_ >= 0 && day != last_trade_day_ns_) {
                 trades_today_ = 0;
                 consecutive_losses_ = 0;

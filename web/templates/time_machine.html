@@ -95,7 +95,8 @@ async function loadReport() {
         document.getElementById('kpi-dd-date').innerText = `Hit on ${r.max_dd_date}`;
         document.getElementById('kpi-recovery').innerText = r.recovery_days === 999 ? "NEVER" : `${r.recovery_days} Days`;
         document.getElementById('kpi-vetoes').innerText = r.vetoes_triggered;
-        document.getElementById('kpi-saved').innerText = `$${r.veto_savings.toLocaleString()}`;
+        const saved = r.illustrative_veto_savings;
+        document.getElementById('kpi-saved').innerText = (saved === undefined || saved === null) ? '—' : `$${Number(saved).toLocaleString()} (illustrative)`;
         document.getElementById('kpi-slip').innerText = `${r.slippage_bps} bps`;
         document.getElementById('kpi-final').innerText = `$${r.final_equity.toLocaleString()}`;
 
