@@ -1,11 +1,15 @@
 """Research endpoints: HRP allocation, DSR validation, backtesting, alpha scanning."""
 import asyncio
 import json
-import os
 from fastapi import APIRouter
 from .. import state
 from ..runtime import degraded
 from ..schemas import BacktestRequest
+
+try:
+    from python.quantcore.paths import DATA_DIR
+except ImportError:  # pragma: no cover - when python/ is already on sys.path
+    from quantcore.paths import DATA_DIR
 
 router = APIRouter(tags=["research"])
 
@@ -76,8 +80,8 @@ async def scan_alpha():
 
 @router.get("/api/alpha/signals")
 async def get_alpha_signals():
-    path = "data/alpha_signals.json"
-    if not os.path.exists(path):
+    path = DATA_DIR / "alpha_signals.json"
+    if not path.exists():
         return {"signals": []}
     with open(path, "r") as f:
         return json.load(f)

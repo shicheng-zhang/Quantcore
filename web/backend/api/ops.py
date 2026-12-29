@@ -13,12 +13,16 @@ from ..security import require_control_access
 
 try:
     from python.quantcore.cio.veto_counter import read_veto_count
+    from python.quantcore.paths import DATA_DIR
 except ImportError:  # pragma: no cover - when python/ is already on sys.path
     from quantcore.cio.veto_counter import read_veto_count
+    from quantcore.paths import DATA_DIR
 
 router = APIRouter(tags=["ops"])
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
+SURVEILLANCE_HALT_FLAG = DATA_DIR / "surveillance_halt.flag"
+LEDGER_PATH = DATA_DIR / "audit_ledger.bin"
 
 
 UNAVAILABLE_CIO_FIELDS = ["capital_protected", "execution_alpha_bps", "sharpe_30d"]
@@ -86,15 +90,15 @@ async def get_cio_metrics():
 
 @router.post("/api/ops/kill_switch")
 async def trigger_kill(_: None = Depends(require_control_access)):
-    with open("data/surveillance_halt.flag", "w") as f:
-        f.write("MANUAL_KILL_SWITCH")
+    SURVEILLANCE_HALT_FLAG.parent.mkdir(parents=True, exist_ok=True)
+    SURVEILLANCE_HALT_FLAG.write_text("MANUAL_KILL_SWITCH")
     return {"status": "HALTED"}
 
 
 @router.post("/api/ops/reset")
 async def reset_ops(_: None = Depends(require_control_access)):
-    if os.path.exists("data/surveillance_halt.flag"):
-        os.remove("data/surveillance_halt.flag")
+    if SURVEILLANCE_HALT_FLAG.exists():
+        SURVEILLANCE_HALT_FLAG.unlink()
     return {"status": "RESET"}
 
 
@@ -114,11 +118,10 @@ async def verify_ledger():
     nexus/include/audit_ledger.h) and checks the two properties the chain can
     actually provide: prev_hash linkage and monotonic sequence numbers.
     """
-    path = os.path.join(BASE_DIR, "data", "audit_ledger.bin")
-    if not os.path.exists(path):
+    if not LEDGER_PATH.exists():
         return {"valid": False, "msg": "No ledger found", "entries": 0}
 
-    result = await asyncio.to_thread(_verify_ledger_file, path)
+    result = await asyncio.to_thread(_verify_ledger_file, str(LEDGER_PATH))
     return result
 
 

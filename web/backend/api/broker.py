@@ -1,15 +1,20 @@
 """Broker endpoints: paper trading, Alpaca integration, autopilot control."""
 import asyncio
-import os
 from fastapi import APIRouter, Depends, HTTPException
 from .. import state
 from ..runtime import degraded
 from ..schemas import PaperOrder, AlpacaCreds
 from ..security import require_control_access
 
+try:
+    from python.quantcore.paths import DATA_DIR
+except ImportError:  # pragma: no cover - when python/ is already on sys.path
+    from quantcore.paths import DATA_DIR
+
 router = APIRouter(tags=["broker"])
 
 _EMPTY_PAPER_STATE = {"cash": 0, "initial_cash": 0, "positions": []}
+AUTOPILOT_FLAG = DATA_DIR / "autopilot.flag"
 
 
 @router.get("/api/paper/state")
@@ -50,21 +55,21 @@ async def reset_paper_account(_: None = Depends(require_control_access)):
 
 @router.post("/api/paper/autopilot/engage")
 async def engage_autopilot(_: None = Depends(require_control_access)):
-    with open("data/autopilot.flag", "w") as f:
-        f.write("ACTIVE")
+    AUTOPILOT_FLAG.parent.mkdir(parents=True, exist_ok=True)
+    AUTOPILOT_FLAG.write_text("ACTIVE")
     return {"status": "ENGAGED"}
 
 
 @router.post("/api/paper/autopilot/disengage")
 async def disengage_autopilot(_: None = Depends(require_control_access)):
-    if os.path.exists("data/autopilot.flag"):
-        os.remove("data/autopilot.flag")
+    if AUTOPILOT_FLAG.exists():
+        AUTOPILOT_FLAG.unlink()
     return {"status": "DISENGAGED"}
 
 
 @router.get("/api/paper/autopilot/status")
 async def autopilot_status():
-    return {"active": os.path.exists("data/autopilot.flag")}
+    return {"active": AUTOPILOT_FLAG.exists()}
 
 
 # --- Alpaca (single definition — duplicate removed per release checklist #12) ---

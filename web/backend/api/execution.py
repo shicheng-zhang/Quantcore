@@ -19,14 +19,20 @@ from ..schemas import (
 from ..security import require_control_access
 from ..runtime import degraded, read_json, write_json_atomic
 
+try:
+    from python.quantcore.paths import DATA_DIR
+except ImportError:  # pragma: no cover - when python/ is already on sys.path
+    from quantcore.paths import DATA_DIR
+
 router = APIRouter(tags=["execution"])
 
 # Path constants (project root is three levels up from web/backend/api/)
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 NEXUS_BIN = os.path.join(BASE_DIR, "nexus", "build", "nexus_core")
-LOG_FILE = os.path.join(BASE_DIR, "data", "runtime", "nexus.log")
-LIVE_JSON = os.path.join(BASE_DIR, "data", "nexus_live.json")
-STATIC_JSON = os.path.join(BASE_DIR, "data", "nexus_telemetry.json")
+LOG_FILE = DATA_DIR / "runtime" / "nexus.log"
+LIVE_JSON = DATA_DIR / "nexus_live.json"
+STATIC_JSON = DATA_DIR / "nexus_telemetry.json"
+SUPERVISOR_STATE = DATA_DIR / "runtime" / "supervisor.json"
 
 
 @router.post("/api/execution/simulate")
@@ -37,12 +43,6 @@ async def simulate_execution(req: ExecutionRequest):
     except Exception as e:
         return {"error": str(e)}
 
-
-NEXUS_BIN = os.path.join(BASE_DIR, "nexus", "build", "nexus_core")
-LOG_FILE = os.path.join(BASE_DIR, "data", "runtime", "nexus.log")
-LIVE_JSON = os.path.join(BASE_DIR, "data", "nexus_live.json")
-STATIC_JSON = os.path.join(BASE_DIR, "data", "nexus_telemetry.json")
-SUPERVISOR_STATE = os.path.join(BASE_DIR, "data", "runtime", "supervisor.json")
 
 # The engine rewrites telemetry every ~1s. Anything older than this is either a
 # crashed engine or a file left behind by an earlier run — either way it must
@@ -183,16 +183,15 @@ async def get_nexus_logs():
 
 @router.post("/api/nexus/ghost_execute")
 async def ghost_execute(req: GhostRequest, _: None = Depends(require_control_access)):
-    write_json_atomic("data/ghost_trigger.json", {"shares": req.shares, "vol": req.volatility})
+    write_json_atomic(DATA_DIR / "ghost_trigger.json", {"shares": req.shares, "vol": req.volatility})
     return {"status": "TRIGGERED"}
 
 
 @router.get("/api/nexus/ghost_status")
 async def ghost_status():
-    live_path = os.path.join(BASE_DIR, "data", "nexus_live.json")
-    if not os.path.exists(live_path):
+    if not LIVE_JSON.exists():
         return {"ghost_active": False}
-    data = read_json(live_path, {})
+    data = read_json(LIVE_JSON, {})
     return {
         "active": data.get("ghost_active", False),
         "target": data.get("ghost_target", 0),
