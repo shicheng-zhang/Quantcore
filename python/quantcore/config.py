@@ -14,7 +14,7 @@ class SystemConfig(BaseModel):
 
 class DataConfig(BaseModel):
     parquet_views: dict[str, str] = Field(default_factory=dict)
-    prefer_live_data: bool = False
+    prefer_live_data: bool = True
 
 
 class RiskConfig(BaseModel):

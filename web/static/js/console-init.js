@@ -9,6 +9,32 @@
     wireTape();
     wireCommandMode();
     verifyAudit(true);
+    wireSystemStatus();
+  }
+
+  // ——— Footer system status (from /api/overview, not a fixed label) ———
+  function wireSystemStatus() {
+    const dot = document.getElementById('footer-status-dot');
+    const text = document.getElementById('footer-status-text');
+    if (!dot || !text) return;
+    const refresh = async () => {
+      try {
+        const res = await fetch('/api/overview');
+        const data = await res.json();
+        if (res.ok && !data.error && data.system_status === 'Active') {
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+          text.textContent = 'Analytics active';
+        } else {
+          dot.className = 'w-2 h-2 rounded-full bg-red-500';
+          text.textContent = 'Analytics degraded';
+        }
+      } catch (e) {
+        dot.className = 'w-2 h-2 rounded-full bg-red-500';
+        text.textContent = 'Backend unreachable';
+      }
+    };
+    refresh();
+    setInterval(refresh, 30000);
   }
 
   // ——— Non-blocking confirm for destructive commands ———

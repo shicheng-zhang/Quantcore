@@ -96,8 +96,8 @@ function initSidebar() {
     } else {
       sidebar.classList.toggle('hidden', !open);
       if (backdrop) backdrop.classList.toggle('hidden', !open);
-      if (open) sidebar.classList.add('fixed','inset-y-0','left-0','z-30','w-[280px]','top-14','h-[calc(100vh-3.5rem)]');
-      else sidebar.classList.remove('fixed','inset-y-0','left-0','z-30','w-[280px]','top-14','h-[calc(100vh-3.5rem)]');
+      if (open) sidebar.classList.add('fixed','inset-y-0','left-0','z-30','w-[280px]','top-14','h-[calc(100vh-6.625rem)]');
+      else sidebar.classList.remove('fixed','inset-y-0','left-0','z-30','w-[280px]','top-14','h-[calc(100vh-6.625rem)]');
     }
   };
   // Initialize

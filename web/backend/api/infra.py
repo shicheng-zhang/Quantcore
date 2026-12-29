@@ -11,6 +11,7 @@ from .. import state
 from ..schemas import GauntletRequest
 from ..security import require_control_access
 from ..runtime import degraded, read_json
+from python.quantcore.paths import DATA_DIR
 
 router = APIRouter(tags=["infra"])
 
@@ -65,8 +66,8 @@ async def run_time_machine(req: dict, _: None = Depends(require_control_access))
 
 @router.get("/api/time_machine/report")
 async def get_tm_report():
-    path = os.path.join(BASE_DIR, "data", "time_machine_report.json")
-    if not os.path.exists(path):
+    path = DATA_DIR / "time_machine_report.json"
+    if not path.exists():
         return {"status": "IDLE"}
     return read_json(path, {"status": "DEGRADED"})
 
@@ -75,24 +76,36 @@ async def get_tm_report():
 @router.get("/api/macro/state")
 async def get_macro_state():
     if state.macro_engine is None:
-        return degraded("Macro engine", regime="RISK-ON", vix=0, us10y=0, dxy=0)
+        return degraded(
+            "Macro engine", regime="UNKNOWN", color="gray",
+            vix=None, us10y=None, dxy=None, as_of={},
+            rotation="Not connected: macro engine unavailable",
+            source="FRED daily series: VIXCLS, DGS10, DTWEXBGS",
+        )
     try:
-        return state.macro_engine.get_regime()
+        return await asyncio.to_thread(state.macro_engine.get_regime)
     except Exception as e:
-        return degraded("Macro engine", str(e), regime="RISK-ON")
+        return degraded(
+            "Macro engine", str(e), regime="UNKNOWN", color="gray",
+            vix=None, us10y=None, dxy=None, as_of={},
+            rotation="Not connected: FRED fetch failed",
+        )
 
 
 # --- SATELLITE LAYER (ALT DATA) ---
 @router.get("/api/alt_data/feed")
 async def get_alt_feed():
+    if state.satellite_engine is None:
+        return []
     # Threaded: RSS fetches must never block the ASGI event loop.
     try:
         await asyncio.to_thread(state.satellite_engine.generate_feed)
-        feed_path = os.path.join(BASE_DIR, "data", "satellite_feed.json")
-        if not os.path.exists(feed_path):
+        feed_path = DATA_DIR / "satellite_feed.json"
+        if not feed_path.exists():
             return []
-        with open(feed_path, "r") as f:
-            return json.load(f)
+        with open(feed_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, list) else []
     except Exception:
         return []
 
@@ -141,12 +154,22 @@ async def get_options_chain(
 @router.get("/api/mlops/health")
 async def get_model_health():
     if state.decay_monitor is None:
-        return degraded("Decay monitor", models=[], history=[])
+        return degraded(
+            "Decay monitor", models=[], history={}, status="ERROR",
+            message="Alpha decay monitor unavailable.",
+        )
     try:
         results, history = await asyncio.to_thread(state.decay_monitor.evaluate_models)
-        return {"models": results, "history": history}
+        status = "OK" if results else "NO_DATA"
+        message = None if results else (
+            "No measured strategy evaluations are stored yet. Decay is not computed."
+        )
+        return {"models": results, "history": history or {}, "status": status, "message": message}
     except Exception as e:
-        return degraded("Decay monitor", str(e), models=[], history=[])
+        return degraded(
+            "Decay monitor", str(e), models=[], history={}, status="ERROR",
+            message="Alpha decay evaluation failed.",
+        )
 
 
 # --- RISK COMMITTEE GAUNTLET ---
@@ -167,7 +190,7 @@ async def run_gauntlet_api(req: GauntletRequest, _: None = Depends(require_contr
 @router.post("/api/seed/force")
 async def force_reseed(_: None = Depends(require_control_access)):
     from python.quantcore.data.seed_guard import check_and_reseed
-    return await asyncio.to_thread(check_and_reseed, True)
+    return await asyncio.to_thread(check_and_reseed, True, state.analytics)
 
 
 @router.get("/api/seed/status")
@@ -177,6 +200,8 @@ async def seed_status():
     return {
         "boot_count": meta.get("boot_count", 0),
         "last_seed": meta.get("last_seed", "never"),
+        "last_refresh": meta.get("last_refresh", "never"),
+        "last_refresh_symbols": meta.get("last_refresh_symbols", 0),
         "reseed_count": meta.get("reseed_count", 0),
         "data_age_days": round(_parquet_max_age_days(), 1),
         "max_age_days": 7,

@@ -1,130 +1,156 @@
-import numpy as np
+"""Time Machine stress tests.
+
+Two modes:
+1. Benchmark replay (default): replays real cached daily closes for the
+   scenario benchmark. BTC-USD for the 2022 crypto winter, SPY for the 2020
+   pandemic and for the baseline window. No random price paths.
+2. Strategy-aware (Risk Gauntlet): applies a generated shock overlay to real
+   strategy returns. The overlay is simulated and is labelled as synthetic.
+
+There are no invented veto counts, slippage values, or "capital saved" figures.
+"""
 import json
 import os
-import random
-from datetime import datetime, timedelta
+from pathlib import Path
+from datetime import datetime
+
+import numpy as np
+
 from ..paths import DATA_DIR
+
+DAYS = 500
+INITIAL_EQUITY = 1_000_000.0
+
+SCENARIOS = {
+    "2022_crypto_winter": {
+        "symbol": "BTC-USD",
+        "end": "2022-12-31",
+        "label": "2022 Crypto Winter (LUNA/FTX contagion)",
+        "threshold": -50.0,
+    },
+    "2020_pandemic": {
+        "symbol": "SPY",
+        "end": "2020-06-30",
+        "label": "2020 Pandemic Flash Crash",
+        "threshold": -35.0,
+    },
+    "baseline": {
+        "symbol": "SPY",
+        "end": None,
+        "label": "Baseline: latest 500 SPY trading sessions",
+        "threshold": -30.0,
+    },
+}
+
 
 class TimeMachine:
     def __init__(self):
         self.report_path = str(DATA_DIR / "time_machine_report.json")
 
+    def _replay_benchmark(self, symbol: str, end):
+        path = Path(DATA_DIR) / "raw" / "equities" / f"{symbol}.parquet"
+        if not path.exists():
+            raise FileNotFoundError(f"No cached market data file for {symbol}: {path.name}")
+        import pandas as pd
+
+        df = pd.read_parquet(path, columns=["Date", "Close"]).dropna(subset=["Close"])
+        if df.empty:
+            raise ValueError(f"Cached market data for {symbol} is empty")
+        dt = pd.to_datetime(df["Date"], utc=True)
+        df = df.assign(_dt=dt).sort_values("_dt")
+        if end is not None:
+            df = df[df["_dt"] <= pd.Timestamp(end, tz="UTC")]
+        df = df.tail(DAYS + 1)
+        if len(df) < 61:
+            raise ValueError(f"Not enough cached {symbol} history for a stress replay")
+        closes = df["Close"].astype(float).to_numpy()
+        returns = np.diff(closes) / closes[:-1]
+        dates = [d.strftime("%Y-%m-%d") for d in df["_dt"].iloc[1:]]
+        return returns, dates, symbol
+
+    def _strategy_returns_with_shock(self, scenario: str, strategy_returns, seed):
+        rets = np.asarray(strategy_returns, dtype=float)
+        rets = np.nan_to_num(rets, nan=0.0, posinf=0.05, neginf=-0.05)
+        if len(rets) >= DAYS:
+            returns = rets[-DAYS:].copy()
+        else:
+            returns = np.concatenate([np.zeros(DAYS - len(rets)), rets])
+
+        # Fixed default seed per run so the same scenario gives the same result.
+        rng = np.random.default_rng(seed if seed is not None else 20221231)
+        if scenario == "2022_crypto_winter":
+            returns[200:220] += rng.normal(-0.015, 0.020, 20)
+        elif scenario == "2020_pandemic":
+            returns[100:110] += rng.normal(-0.025, 0.025, 10)
+            returns[110:130] += rng.normal(0.015, 0.015, 20)
+
+        import pandas as pd
+
+        end = SCENARIOS[scenario]["end"] or datetime.now().strftime("%Y-%m-%d")
+        dates = [d.strftime("%Y-%m-%d") for d in pd.bdate_range(end=end, periods=len(returns))]
+        return returns, dates
+
     def run_stress_test(self, scenario="2022_crypto_winter", seed=None, strategy_returns=None):
-        """
-        Stress test engine.
-
-        If strategy_returns (np.ndarray of daily returns) is provided, the crash is
-        APPLIED to the *actual strategy* equity curve — this is the correct, strategy-aware
-        test: we stress YOUR alpha, not a synthetic random walk.
-
-        If strategy_returns is None, falls back to synthetic GBM for demo/CI.
-        Synthetic params have been recalibrated: baseline GBM (mu=20% vol=24%) has
-        E[maxDD]≈-25% over 500d, so -20% threshold was rigged to fail 66%. New
-        crash injections are less severe and non-deterministic.
-
-        scenario: '2022_crypto_winter' | '2020_pandemic' | 'baseline'
-        seed: optional int for reproducibility; if None, uses random
-        strategy_returns: optional np.ndarray of strategy daily returns to stress
-        """
-        days = 500
-        t = np.arange(days)
-
-        # Base drift & vol — only used for synthetic fallback
-        alpha = 0.0008  # ~20% annualized
-        vol = 0.015     # ~24% annualized
+        if scenario not in SCENARIOS:
+            raise ValueError(f"Unknown scenario: {scenario}")
+        cfg = SCENARIOS[scenario]
 
         if strategy_returns is not None:
-            # Strategy-aware: use actual strategy returns, truncated/padded to 500 days
-            strategy_returns = np.asarray(strategy_returns, dtype=float)
-            # Clean NaN/Inf
-            strategy_returns = np.nan_to_num(strategy_returns, nan=0.0, posinf=0.05, neginf=-0.05)
-            if len(strategy_returns) >= days:
-                returns = strategy_returns[-days:].copy()
-            else:
-                # Pad with synthetic drift if strategy shorter
-                pad = np.random.normal(alpha, vol, days - len(strategy_returns))
-                returns = np.concatenate([pad, strategy_returns])
-            # For strategy-aware, crash is applied ON TOP of real returns
+            returns, dates = self._strategy_returns_with_shock(scenario, strategy_returns, seed)
+            is_synthetic = scenario != "baseline"
+            data_source = "Strategy returns from backtest" + (
+                " + generated scenario shock" if is_synthetic else ""
+            )
+            model_note = (
+                "Real strategy returns are stressed with a generated shock overlay. "
+                "The shock magnitudes are simulated, not historical."
+                if is_synthetic
+                else "Real strategy returns replayed with no added shock."
+            )
+        else:
+            returns, dates, symbol = self._replay_benchmark(cfg["symbol"], cfg["end"])
             is_synthetic = False
-        else:
-            if seed is not None:
-                np.random.seed(seed)
-            else:
-                # Non-deterministic: random seed each run (old code used fixed 42 for crypto winter → always -49.52%)
-                np.random.seed(random.randint(0, 2**31 - 1))
-            returns = np.random.normal(alpha, vol, days)
-            is_synthetic = True
+            data_source = f"Cached {symbol} daily closes (Yahoo Finance local cache)"
+            model_note = (
+                "Historical replay of cached benchmark daily closes. This tests the "
+                "benchmark path, not a strategy, because no strategy return series is stored."
+            )
 
-        # Inject Crash Scenarios — RECALIBRATED
-        # Old: -2.5% daily mean with 3.5% vol over 20d → -40% expected + huge variance → always fails -20%
-        # New: -1.5% mean, 2.0% vol → ~-26% expected, still severe but not rigged; baseline already -25% EoM
-        if scenario == "2022_crypto_winter":
-            # LUNA/FTX: prolonged -1.5% daily drag, not -2.5%
-            crash = np.random.normal(-0.015, 0.020, 20)
-            returns[200:220] = returns[200:220] + crash if not is_synthetic else crash
-            # For synthetic, replace; for strategy-aware, add stress on top
-            if is_synthetic:
-                returns[200:220] = crash
-            crash_label = "2022 Crypto Winter (LUNA/FTX Contagion)"
-            threshold_note = "Threshold -50% for this severe scenario (recalibrated from -20% rigged)"
-        elif scenario == "2020_pandemic":
-            crash_down = np.random.normal(-0.025, 0.025, 10)  # was -0.045/0.04 → too extreme
-            crash_up = np.random.normal(0.015, 0.015, 20)     # was 0.03/0.02
-            if is_synthetic:
-                returns[100:110] = crash_down
-                returns[110:130] = crash_up
-            else:
-                returns[100:110] += crash_down
-                returns[110:130] += crash_up
-            crash_label = "2020 Pandemic Flash Crash"
-            threshold_note = "Threshold -35% for flash crash"
-        else:
-            crash_label = "Baseline Monte Carlo (Normal Regime)"
-            threshold_note = "Threshold -30% for baseline GBM (E[maxDD]≈-25%)"
-
-        equity = np.cumprod(1 + returns) * 1000000
+        equity = np.cumprod(1.0 + returns) * INITIAL_EQUITY
         running_max = np.maximum.accumulate(equity)
         drawdown = (equity - running_max) / running_max
 
-        # Calculate Metrics
-        max_dd = np.min(drawdown)
-        max_dd_idx = np.argmin(drawdown)
-
-        # Find recovery time
+        max_dd = float(np.min(drawdown))
+        max_dd_idx = int(np.argmin(drawdown))
+        peak_before = float(running_max[max_dd_idx])
         recovery_idx = None
-        for i in range(max_dd_idx, days):
-            if equity[i] >= running_max[max_dd_idx]:
+        for i in range(max_dd_idx, len(equity)):
+            if equity[i] >= peak_before:
                 recovery_idx = i
                 break
-        recovery_days = int(recovery_idx - max_dd_idx) if recovery_idx else 999
-
-        # Simulate Autopilot & Satellite Veto Efficacy
-        # NOTE: Synthetic — 35% savings is an illustrative assumption, not empirical.
-        # For live attribution, replace with backtested veto P&L vs baseline.
-        vetoes = random.randint(8, 22) if scenario != "baseline" else random.randint(0, 3)
-        illustrative_veto_savings = abs(max_dd) * 1000000 * 0.35  # illustrative 35% assumption, not measured
-        # Slippage now sampled from unified Almgren-Chriss distribution (0.5-5 bps)
-        slippage_bps = round(float(np.clip(random.gauss(2.5, 0.8), 0.5, 5.0)), 2)
+        recovery_days = int(recovery_idx - max_dd_idx) if recovery_idx is not None else None
 
         report = {
+            "report_version": 2,
             "scenario": scenario,
-            "crash_label": crash_label,
-            "model_note": "Synthetic Monte Carlo — illustrative_veto_savings is a 35% assumption, not measured. For production, compute from the trade ledger.",
-            "threshold_note": threshold_note,
+            "crash_label": cfg["label"],
+            "data_source": data_source,
             "is_synthetic": is_synthetic,
-            "dates": [(datetime(2022, 1, 1) + timedelta(days=int(i))).strftime('%Y-%m-%d') for i in t],
-            "equity": equity.tolist(),
-            "drawdown": (drawdown * 100).tolist(),
+            "model_note": model_note,
+            "threshold_note": (
+                f"Risk Gauntlet reject threshold for this scenario: "
+                f"{cfg['threshold']:.0f}% max drawdown."
+            ),
+            "dates": dates,
+            "equity": [round(float(x), 2) for x in equity],
+            "drawdown": [round(float(x * 100), 4) for x in drawdown],
             "max_dd_pct": round(max_dd * 100, 2),
-            "max_dd_date": (datetime(2022, 1, 1) + timedelta(days=int(max_dd_idx))).strftime('%Y-%m-%d'),
+            "max_dd_date": dates[max_dd_idx],
             "recovery_days": recovery_days,
             "final_equity": round(float(equity[-1]), 2),
-            "vetoes_triggered": vetoes,
-            "illustrative_veto_savings": round(float(illustrative_veto_savings), 2),
-            "slippage_bps": slippage_bps,
         }
 
         os.makedirs(os.path.dirname(self.report_path) or ".", exist_ok=True)
-        with open(self.report_path, "w") as f:
+        with open(self.report_path, "w", encoding="utf-8") as f:
             json.dump(report, f)
         return report

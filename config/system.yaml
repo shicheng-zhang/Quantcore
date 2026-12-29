@@ -3,7 +3,7 @@ system:
   database_path: "data/analytics.db"
   runtime_dir: "data/runtime"
 data:
-  prefer_live_data: false
+  prefer_live_data: true
   parquet_views:
     market_data: "data/raw/equities/"
 execution:

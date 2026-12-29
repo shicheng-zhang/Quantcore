@@ -186,12 +186,12 @@ class IntradaySignalEngine:
         if apply_macro_gate:
             if macro_regime is None:
                 try:
-                    from ..macro.synthetic_macro import MacroEngine
+                    from ..macro.fred_macro import MacroEngine
                     macro_regime = MacroEngine().get_regime()
                 except Exception:
                     macro_regime = None
             if macro_regime and isinstance(macro_regime, dict):
-                regime = macro_regime.get("regime", "RISK-ON")
+                regime = macro_regime.get("regime", "UNKNOWN")
                 filtered = []
                 for a in alerts:
                     is_long = a["action"] == "LONG"

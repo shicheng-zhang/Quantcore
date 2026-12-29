@@ -29,7 +29,7 @@ OPTIONAL_MODULES: List[str] = [
     "quantcore.research.prediction_suite",
     "quantcore.risk.gauntlet",
     "quantcore.replay.time_machine",
-    "quantcore.macro.synthetic_macro",
+    "quantcore.macro.fred_macro",
     "quantcore.alt_data.satellite",
     "quantcore.day_trading.intraday_engine",
     "quantcore.vol.black_scholes",

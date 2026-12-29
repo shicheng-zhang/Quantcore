@@ -95,7 +95,7 @@ def init_state():
     TimeMachine = _import("python.quantcore.replay.time_machine", "TimeMachine")
     RiskCommittee = _import("python.quantcore.risk.gauntlet", "RiskCommittee")
     DecayMonitor = _import("python.quantcore.mlops.decay_monitor", "DecayMonitor")
-    MacroEngine = _import("python.quantcore.macro.synthetic_macro", "MacroEngine")
+    MacroEngine = _import("python.quantcore.macro.fred_macro", "MacroEngine")
     IntradayEngine = _import("python.quantcore.day_trading.intraday_engine", "IntradayEngine")
     IntradayBacktester = _import("python.quantcore.research.intraday_backtester", "IntradayBacktester")
     IntradaySignalEngine = _import("python.quantcore.day_trading.intraday_signals", "IntradaySignalEngine")

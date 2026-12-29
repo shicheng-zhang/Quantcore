@@ -12,6 +12,7 @@ data/*.log
 data/autopilot.flag
 data/surveillance_halt.flag
 data/ghost_trigger.json
+data/macro_fred.json
 
 # Logs
 data/*.log

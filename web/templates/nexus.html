@@ -17,17 +17,20 @@
 </div>
 <div id="tel-warn" class="qc-tel-warn mb-4 hidden"></div>
 
-<!-- BOOKMAP CANVAS -->
+<!-- ORDER BOOK TELEMETRY -->
 <div id="bookmap-wrapper" class="bg-gray-900 rounded-lg p-6 border border-red-500/30 mb-6 shadow-lg">
     <div class="flex justify-between items-center mb-4">
-        <h2 class="text-xl font-bold text-red-400">Limit Order Book Heatmap (Bookmap)</h2>
-        <span class="text-xs text-green-400 animate-pulse">● LIVE CANVAS RENDERING</span>
+        <h2 class="text-xl font-bold text-red-400">Order Book Telemetry</h2>
+        <span id="book-state" class="text-xs text-slate-500">Engine offline</span>
     </div>
-    <div class="relative bg-black rounded overflow-hidden border border-gray-800" style="height: 400px;">
-        <canvas id="bookmap-canvas" class="w-full h-full"></canvas>
-        <div class="absolute top-2 left-2 text-xs font-mono text-green-400 bg-black/70 px-2 py-1 rounded">BIDS (BUY)</div>
-        <div class="absolute top-2 right-2 text-xs font-mono text-red-400 bg-black/70 px-2 py-1 rounded">ASKS (SELL)</div>
-        <div class="absolute bottom-2 left-1/2 transform -translate-x-1/2 text-lg font-bold text-white bg-black/80 px-4 py-1 rounded border border-gray-600" id="bookmap-mid">$0.00</div>
+    <div class="relative bg-black rounded overflow-hidden border border-gray-800 p-6" style="min-height: 160px;">
+        <div class="flex justify-between items-center h-full">
+            <div>
+                <p class="text-xs text-gray-500 uppercase">Last price</p>
+                <p class="text-3xl font-mono font-bold text-white mt-1" id="book-last-price">—</p>
+            </div>
+            <p class="text-sm text-slate-400 max-w-md text-right">Order-book depth is not exposed by the telemetry endpoint. Start the engine to see best bid, best ask, and last price from real telemetry.</p>
+        </div>
     </div>
 </div>
 
@@ -80,7 +83,7 @@
             <li>▶ <span class="text-blue-400">Memory:</span> Pre-allocated Pool (Zero Malloc)</li>
             <li>▶ <span class="text-blue-400">Threading:</span> Lock-Free Atomics (No Mutexes)</li>
             <li>▶ <span class="text-blue-400">CPU Cache:</span> 64-byte Alignas (False Sharing Prevention)</li>
-            <li>▶ <span class="text-blue-400">Compiler:</span> GCC 13 -O3 -march=native -flto</li>
+            <li>▶ <span class="text-blue-400">Build:</span> C++20, -O3 -flto</li>
         </ul>
     </div>
 </div>
@@ -118,93 +121,38 @@
 
 {% block scripts %}
 <script>
-// --- SMOOTH BOOKMAP ENGINE (Epilepsy-Safe & Organic) ---
-const canvas = document.getElementById('bookmap-canvas');
-const ctx = canvas.getContext('2d');
-function resizeCanvas() { canvas.width = canvas.offsetWidth; canvas.height = canvas.offsetHeight; }
-window.addEventListener('resize', resizeCanvas);
-resizeCanvas();
-
-const numLevels = 20;
-let midPrice = 65000.0;
-let bidTargets = Array(numLevels).fill(100);
-let askTargets = Array(numLevels).fill(100);
-let bidCurrent = Array(numLevels).fill(100);
-let askCurrent = Array(numLevels).fill(100);
-
-// Slowly update targets (Mean-reverting random walk)
-function updateTargets() {
-    midPrice += (Math.random() - 0.5) * 5.0;
-    document.getElementById('bookmap-mid').innerText = `$${midPrice.toFixed(2)}`;
-    for(let i=0; i<numLevels; i++) {
-        bidTargets[i] += (Math.random() - 0.5) * 80;
-        bidTargets[i] = bidTargets[i] * 0.92 + 150 * 0.08; // Pull towards mean
-        bidTargets[i] = Math.max(20, bidTargets[i]);
-
-        askTargets[i] += (Math.random() - 0.5) * 80;
-        askTargets[i] = askTargets[i] * 0.92 + 150 * 0.08;
-        askTargets[i] = Math.max(20, askTargets[i]);
-    }
-    // Simulate institutional walls
-    bidTargets[0] += 400;
-    askTargets[2] += 600;
-}
-
-function lerp(start, end, amt) { return (1 - amt) * start + amt * end; }
-
-function drawBookmap() {
-    // Smoothly glide current heights towards targets (No flashing!)
-    for(let i=0; i<numLevels; i++) {
-        bidCurrent[i] = lerp(bidCurrent[i], bidTargets[i], 0.04);
-        askCurrent[i] = lerp(askCurrent[i], askTargets[i], 0.04);
-    }
-
-    ctx.fillStyle = '#000000';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const maxVol = Math.max(...bidCurrent, ...askCurrent);
-    const levelWidth = canvas.width / (numLevels * 2 + 2);
-    const centerX = canvas.width / 2;
-
-    // Draw Bids (Left side, Green)
-    ctx.fillStyle = 'rgba(34, 197, 94, 0.7)';
-    for(let i=0; i<numLevels; i++) {
-        const h = (bidCurrent[i] / maxVol) * canvas.height * 0.85;
-        const x = centerX - (i + 1) * levelWidth;
-        ctx.fillRect(x, canvas.height - h, levelWidth - 2, h);
-    }
-
-    // Draw Asks (Right side, Red)
-    ctx.fillStyle = 'rgba(239, 68, 68, 0.7)';
-    for(let i=0; i<numLevels; i++) {
-        const h = (askCurrent[i] / maxVol) * canvas.height * 0.85;
-        const x = centerX + (i + 1) * levelWidth;
-        ctx.fillRect(x, canvas.height - h, levelWidth - 2, h);
-    }
-
-    requestAnimationFrame(drawBookmap);
-}
-
-setInterval(updateTargets, 1500); // Update targets slowly
-updateTargets();
-drawBookmap();
-
 // --- TELEMETRY & LOGS ---
 async function startEngine() {
     const btn = document.getElementById('start-btn');
-    btn.innerText = "ENGAGING..."; btn.disabled = true;
-    await fetch('/api/nexus/start', {method: 'POST'});
-    setTimeout(() => {
-        btn.innerText = "ENGINE RUNNING";
-        btn.className = "bg-green-700 px-6 py-3 rounded font-bold text-lg uppercase tracking-wider";
-        /* telemetry polling is owned by QC.telemetryMount below */
-    }, 1000);
+    btn.innerText = "STARTING..."; btn.disabled = true;
+    try {
+        const res = await fetch('/api/nexus/start', {method: 'POST'});
+        const data = await res.json();
+        if (!res.ok || data.status === 'ERROR') {
+            btn.innerText = "START FAILED";
+            document.getElementById('nexus-logs').innerText = data.message || data.error || 'Could not start Nexus engine.';
+        } else {
+            btn.innerText = "START REQUESTED";
+        }
+    } catch (e) {
+        btn.innerText = "START FAILED";
+    } finally {
+        setTimeout(() => { btn.disabled = false; }, 2000);
+    }
 }
 
 async function loadTelemetry(data) {
     try {
         if (!data) data = await fetch('/api/nexus/telemetry').then(r => r.json());
-        if (data.status === "IDLE") return;
+        const bookState = document.getElementById('book-state');
+        const bookLast = document.getElementById('book-last-price');
+        if (!data || data.status === "IDLE") {
+            if (bookState) bookState.innerText = 'Engine offline';
+            if (bookLast) bookLast.innerText = '—';
+            return;
+        }
+        if (bookState) bookState.innerText = `Telemetry: ${data.status}`;
+        if (bookLast) bookLast.innerText = data.last_price > 0 ? `$${Number(data.last_price).toFixed(2)}` : '—';
         document.getElementById('stat-status').innerText = data.status;
         document.getElementById('stat-eps').innerHTML = `${(data.events_processed || 0).toLocaleString()} <span class="text-sm text-gray-400">events</span>`;
         document.getElementById('stat-p99').innerHTML = `${(data.latency_ns_p99 || 0).toFixed(0)} <span class="text-sm text-gray-400">ns</span>`;
@@ -215,8 +163,6 @@ async function loadTelemetry(data) {
         
         
 
-        // Sync Bookmap Mid-Price with Live Telemetry
-        if (data.last_price > 0) midPrice = data.last_price;
     } catch(e) {}
 }
 

@@ -176,9 +176,67 @@ class AnalyticsEngine:
 
         table = pa.Table.from_pandas(df)
         EQUITY_DIR.mkdir(parents=True, exist_ok=True)
-        pq.write_table(table, str(EQUITY_DIR / f"{symbol}.parquet"))
+        target = EQUITY_DIR / f"{symbol}.parquet"
+        tmp = EQUITY_DIR / f".{symbol}.parquet.tmp"
+        pq.write_table(table, str(tmp))
+        os.replace(tmp, target)
         logger.info(f"Saved {symbol} to local cache")
-        self._load_local_cache()
+        self._live_cache.clear()
+
+    def refresh_symbol(self, symbol: str) -> int:
+        """Append new daily bars to a cached symbol.
+
+        Downloads full history instead when the file is missing, unreadable or
+        has a gap larger than one month. Returns the count of new rows added.
+        """
+        symbol = symbol.upper()
+        path = EQUITY_DIR / f"{symbol}.parquet"
+        if not path.is_file():
+            self.add_symbol(symbol)
+            return -1
+        try:
+            existing = pd.read_parquet(path)
+            if "Date" not in existing or "Close" not in existing:
+                self.add_symbol(symbol)
+                return -1
+            existing_dates = pd.to_datetime(existing["Date"], utc=True, errors="coerce")
+            last_date = existing_dates.max()
+            if pd.isna(last_date) or (pd.Timestamp.now(tz="UTC") - last_date).days > 35:
+                self.add_symbol(symbol)
+                return -1
+            fresh = fetch_ohlcv(symbol, "1mo", "1d")
+        except Exception as exc:
+            logger.warning("Refresh failed for %s: %s", symbol, exc)
+            return 0
+        if fresh is None or fresh.empty:
+            return 0
+        if isinstance(fresh.columns, pd.MultiIndex):
+            fresh.columns = fresh.columns.droplevel(1)
+        fresh = fresh.reset_index(drop=True)
+        if "Date" not in fresh.columns and "Datetime" in fresh.columns:
+            fresh = fresh.rename(columns={"Datetime": "Date"})
+        if "Date" not in fresh.columns or "Close" not in fresh.columns:
+            return 0
+        fresh["Date"] = pd.to_datetime(fresh["Date"], utc=True, errors="coerce")
+        fresh = fresh.dropna(subset=["Date", "Close"])
+        new_rows = fresh[fresh["Date"] > last_date]
+        if new_rows.empty:
+            return 0
+        new_rows = new_rows.copy()
+        new_rows["symbol"] = symbol
+        new_rows = new_rows.reindex(columns=existing.columns)
+        for col in existing.columns:
+            if col not in fresh.columns and pd.api.types.is_numeric_dtype(existing[col]):
+                new_rows[col] = 0
+        existing = existing.copy()
+        existing["Date"] = existing_dates
+        merged = pd.concat([existing, new_rows], ignore_index=True).sort_values("Date")
+        tmp = path.with_name(f".{path.name}.tmp")
+        pq.write_table(pa.Table.from_pandas(merged), str(tmp))
+        os.replace(tmp, path)
+        self._live_cache.clear()
+        logger.info("Updated %s with %d new bars (last %s)", symbol, len(new_rows), new_rows["Date"].max())
+        return len(new_rows)
 
     @staticmethod
     def _period_start(period: str) -> pd.Timestamp | None:
@@ -233,24 +291,24 @@ class AnalyticsEngine:
         path = EQUITY_DIR / f"{symbol}.parquet"
         if os.path.exists(path):
             os.remove(path)
-            self._load_local_cache()
         else:
             raise ValueError(f"{symbol} not found in database")
 
     def fetch_live_data(self, symbol: str, period: str, interval: str = "1d") -> pd.DataFrame:
-        """Return market history with local-cache-first availability semantics.
+        """Return market history from the live provider, with cache fallback.
 
-        The persisted parquet history is the default source because dashboards
-        should remain immediately usable during provider outages or rate limits.
-        Set ``QUANTCORE_PREFER_LIVE_DATA=true`` to request a live refresh first.
+        Live data is preferred by default so charts show current prices. If all
+        providers fail, the persisted parquet cache is served instead. Set
+        ``QUANTCORE_PREFER_LIVE_DATA=false`` to read the cache first.
         """
         import time as _time
         cache_key = f"{symbol}_{period}_{interval}"
         now = _time.time()
+        ttl = 60 if interval in ("1d", "1wk", "1mo") else 15
         cached = self._live_cache.get(cache_key)
-        if cached is not None and (now - cached["ts"]) < 60:
+        if cached is not None and (now - cached["ts"]) < ttl:
             return cached["df"].copy()
-        prefer_live = os.getenv("QUANTCORE_PREFER_LIVE_DATA", "").lower() in {"1", "true", "yes"}
+        prefer_live = os.getenv("QUANTCORE_PREFER_LIVE_DATA", "1").lower() not in {"0", "false", "no"}
         if not prefer_live:
             local = self._load_local_history(symbol, period)
             if local is not None:
@@ -454,23 +512,17 @@ class AnalyticsEngine:
         return signals[:20]
 
     def get_performance_metrics(self) -> Dict[str, Any]:
-        try:
-            result = self.data_engine.query_sql(
-                "SELECT COUNT(*) as total_trades FROM market_data"
-            )
-            total_trades = int(result[0]['total_trades']) if result else 0
-            return {
-                "sharpe_ratio": None,
-                "max_drawdown": None,
-                "win_rate": None,
-                "total_trades": total_trades,
-                "avg_return": None,
-                "volatility": None,
-                "message": "Performance metrics require completed backtest data"
-            }
-        except Exception:
-            return {"sharpe_ratio": None, "max_drawdown": None, "win_rate": None,
-                    "total_trades": 0, "avg_return": None, "volatility": None}
+        # Performance is measured from the paper ledger in /api/performance.
+        # This engine method must not report market-data row counts as trades.
+        return {
+            "sharpe_ratio": None,
+            "max_drawdown": None,
+            "win_rate": None,
+            "total_trades": None,
+            "avg_return": None,
+            "volatility": None,
+            "message": "Measured from the paper ledger via /api/performance",
+        }
 
     def get_advanced_predictions(self, symbol: str, period: str = "1y", interval: str = "1d", horizon_steps: int = 10) -> Dict[str, Any]:
         """

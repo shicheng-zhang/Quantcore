@@ -15,30 +15,26 @@
 <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
     <div class="bg-gray-800 rounded-lg p-4 border-l-4 border-green-500">
         <h3 class="text-xs font-medium text-gray-400 uppercase">Simulated Fills</h3>
-        <p class="text-xl font-bold" id="sim-fills">0</p>
+        <p class="text-xl font-bold" id="sim-fills">—</p>
     </div>
     <div class="bg-gray-800 rounded-lg p-4 border-l-4 border-yellow-500">
         <h3 class="text-xs font-medium text-gray-400 uppercase">Adverse Selection Rate</h3>
-        <p class="text-xl font-bold text-yellow-400" id="adv-sel">0%</p>
+        <p class="text-xl font-bold text-yellow-400" id="adv-sel">—</p>
     </div>
     <div class="bg-gray-800 rounded-lg p-4 border-l-4 border-red-500">
         <h3 class="text-xs font-medium text-gray-400 uppercase">Avg Temp Impact</h3>
-        <p class="text-xl font-bold text-red-400" id="temp-imp">0.00 bps</p>
+        <p class="text-xl font-bold text-red-400" id="temp-imp">—</p>
     </div>
     <div class="bg-gray-800 rounded-lg p-4 border-l-4 border-blue-500">
         <h3 class="text-xs font-medium text-gray-400 uppercase">Latency Jitter (Mean)</h3>
-        <p class="text-xl font-bold" id="lat-jitter">0 ns</p>
+        <p class="text-xl font-bold" id="lat-jitter">—</p>
     </div>
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
     <div class="bg-gray-800 rounded-lg p-6 border border-indigo-500/30">
         <h2 class="text-xl font-bold mb-4 text-indigo-400">FIFO Queue Position & Matching</h2>
-        <div class="space-y-2 text-sm">
-            <div class="flex justify-between"><span class="text-gray-400">Queue Depth (Simulated):</span><span class="font-mono" id="queue-depth">~2,400 orders</span></div>
-            <div class="flex justify-between"><span class="text-gray-400">Fill Probability:</span><span class="font-mono text-green-400" id="fill-prob">74.2%</span></div>
-            <div class="flex justify-between"><span class="text-gray-400">Adverse Selection Flag:</span><span class="font-mono" id="toxic-flag">ACTIVE</span></div>
-        </div>
+        <p class="text-sm text-gray-400">Queue depth, fill probability, and toxic-flow flags are not exposed by the telemetry endpoint. Only engine-reported simulation metrics are shown on this page.</p>
         <div class="mt-4 p-3 bg-gray-900 rounded border border-gray-700 text-xs text-gray-400">
             <p>▶ Orders enter strict FIFO queue. Execution only occurs when synthetic volume ahead is consumed.</p>
             <p>▶ Almgren-Chriss model applies both temporary slippage and permanent price impact.</p>
@@ -87,9 +83,12 @@ async function loadSimStats() {
     try {
         // Reuse nexus telemetry since sim metrics are injected there
         const data = await fetch('/api/nexus/telemetry').then(r => r.json());
-        if (data.status === "IDLE") {
-            document.getElementById('ledger-status').innerText = "Engine IDLE: Auto-starting Microstructure Sim...";
-            await fetch('/api/nexus/start', {method: 'POST'});
+        if (!data || data.status === "IDLE") {
+            const statusEl = document.getElementById('ledger-status');
+            statusEl.innerText = "Engine offline — start Nexus to stream metrics";
+            statusEl.className = "px-3 py-1 rounded text-xs font-bold bg-gray-700 text-gray-400";
+            ['sim-fills', 'adv-sel', 'temp-imp', 'lat-jitter', 'chain-len'].forEach(id => document.getElementById(id).innerText = '—');
+            document.getElementById('chain-hash').innerText = '—';
             return;
         }
 
@@ -104,11 +103,14 @@ async function loadSimStats() {
         if (data.audit_chain_len > 0) {
             statusEl.innerText = "Ledger: Active & Chained";
             statusEl.className = "px-3 py-1 rounded text-xs font-bold bg-green-900 text-green-400";
+        } else {
+            statusEl.innerText = "Ledger: no entries yet";
+            statusEl.className = "px-3 py-1 rounded text-xs font-bold bg-gray-700 text-gray-400";
         }
     } catch(e) {}
 }
 
-setInterval(loadSimStats, 1000);
+setInterval(loadSimStats, 3000);
 loadSimStats();
 </script>
 {% endblock %}

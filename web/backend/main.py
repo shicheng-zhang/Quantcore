@@ -23,7 +23,8 @@ from python.quantcore.paths import REPO_ROOT
 async def lifespan(app: FastAPI):
     app.state.config = load_config()
     state.init_state()
-    start_guard_async()
+    if not state.analytics_degraded:
+        start_guard_async(state.analytics)
     try:
         yield
     finally:

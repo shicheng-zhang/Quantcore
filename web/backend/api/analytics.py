@@ -123,14 +123,41 @@ async def get_signals():
         return degraded_list()
 
 
+def _paper_performance() -> dict:
+    """Measured paper-ledger metrics only. No market-data row counts."""
+    ledger = state.paper_broker.ledger
+    account = ledger.get_state()
+    trades = ledger.get_recent_trades(100000)
+    cash = float(account.get("cash", 0.0))
+    initial = float(account.get("initial_cash", 0.0))
+    positions = account.get("positions", [])
+    cost_basis = sum(float(qty) * float(avg_cost) for _, qty, avg_cost in positions)
+    slips = [float(t[5]) for t in trades if len(t) > 5 and t[5] is not None]
+    return {
+        "trades_executed": len(trades),
+        "open_positions": len(positions),
+        "net_pnl": round(cash + cost_basis - initial, 2),
+        "avg_slippage_bps": round(sum(slips) / len(slips), 2) if slips else None,
+        "message": "Measured from the paper ledger. Win rate and Sharpe are not computed from ledger fills.",
+    }
+
+
 @router.get("/api/performance")
 async def get_performance():
-    if _unavailable():
-        return degraded("Analytics", total_trades=0)
+    if state.paper_broker is None:
+        return degraded(
+            "Performance", trades_executed=None, open_positions=None,
+            net_pnl=None, avg_slippage_bps=None,
+            message="Paper ledger unavailable.",
+        )
     try:
-        return await asyncio.to_thread(state.analytics.get_performance_metrics)
+        return await asyncio.to_thread(_paper_performance)
     except Exception as e:
-        return degraded("Analytics", str(e), total_trades=0)
+        return degraded(
+            "Performance", str(e), trades_executed=None, open_positions=None,
+            net_pnl=None, avg_slippage_bps=None,
+            message="Paper ledger read failed.",
+        )
 
 
 @router.post("/api/symbols")

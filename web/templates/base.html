@@ -91,7 +91,7 @@
 
     <div class="flex flex-1 min-h-0">
         <!-- SIDEBAR -->
-        <aside id="app-sidebar" class="w-[280px] shrink-0 border-r border-[#1e293b] bg-[#0f172a]/50 backdrop-blur-sm hidden lg:flex flex-col sticky top-14 h-[calc(100vh-3.5rem)] overflow-hidden" aria-label="Primary">
+        <aside id="app-sidebar" class="w-[280px] shrink-0 border-r border-[#1e293b] bg-[#0f172a]/50 backdrop-blur-sm hidden lg:flex flex-col sticky top-14 h-[calc(100vh-6.625rem)] overflow-hidden" aria-label="Primary">
             <div class="p-3 border-b border-[#1e293b] space-y-2">
                 <div class="relative">
                     <input id="sidebar-filter" placeholder="Filter navigation…" aria-label="Filter navigation" class="w-full bg-[#0a0f1c] border border-[#1e293b] rounded-lg pl-8 pr-3 py-1.5 text-sm placeholder:text-slate-500 focus:outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20">
@@ -170,15 +170,15 @@
 
         <!-- MAIN -->
         <main id="main-content" class="flex-1 min-w-0 bg-[#0a0f1c]" tabindex="-1">
-            <div class="max-w-[1600px] mx-auto px-4 lg:px-6 py-6">
+            <div class="max-w-[1600px] mx-auto px-4 lg:px-6 pt-6 pb-16">
                 {% block content %}{% endblock %}
             </div>
         </main>
     </div>
 
     <!-- STATUS BAR (power user) -->
-    <footer class="h-7 shrink-0 border-t border-[#1e293b] bg-[#0f172a] flex items-center px-3 gap-4 text-[11px] text-slate-400 overflow-hidden" role="contentinfo">
-        <span class="hidden md:inline-flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span> System Active</span>
+    <footer class="fixed bottom-0 left-0 right-0 z-40 h-7 border-t border-[#1e293b] bg-[#0f172a] flex items-center px-3 gap-4 text-[11px] text-slate-400 overflow-hidden" role="contentinfo">
+        <span class="hidden md:inline-flex items-center gap-1.5"><span id="footer-status-dot" class="w-2 h-2 rounded-full bg-slate-500"></span> <span id="footer-status-text">Checking…</span></span>
         <span class="hidden lg:inline">Press <kbd class="qc-kbd">?</kbd> for shortcuts</span>
         <span class="hidden lg:inline">•</span>
         <span class="hidden lg:inline">⌘K to jump</span>
@@ -267,7 +267,7 @@
     </div>
 
     <!-- TOASTS -->
-    <div id="toast-container" class="fixed bottom-8 right-4 z-50 space-y-2 pointer-events-none"></div>
+    <div id="toast-container" class="fixed bottom-[58px] right-4 z-50 space-y-2 pointer-events-none"></div>
 
     <!-- MOBILE SIDEBAR BACKDROP -->
     <div id="sidebar-backdrop" class="fixed inset-0 bg-black/50 backdrop-blur-sm z-20 hidden lg:hidden"></div>

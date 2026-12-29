@@ -3,8 +3,9 @@
 {% block content %}
 <div class="flex justify-between items-center mb-6">
     <div>
-        <h1 class="text-3xl font-bold text-orange-400">Reinforcement Learning Execution Lab</h1>
-        <p class="text-gray-400">PPO Agent trained to minimize Almgren-Chriss slippage in the Ghost Exchange.</p>
+        <h1 class="text-3xl font-bold text-orange-400">Reinforcement Learning Execution Lab <span class="text-sm text-gray-500 font-normal">(Simulation)</span></h1>
+        <p class="text-gray-400">PPO agent trained to minimize Almgren-Chriss slippage in the Ghost Exchange.</p>
+        <p class="text-xs text-gray-500 mt-1">The Ghost Exchange is a simulated environment with generated random order flow. Training results are simulation results, not live execution evidence.</p>
     </div>
     <button onclick="trainRL()" id="train-btn" class="bg-orange-600 hover:bg-orange-700 px-6 py-3 rounded font-bold uppercase tracking-wider">Train Agent</button>
 </div>

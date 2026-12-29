@@ -22,11 +22,11 @@ _CACHE_TTL = 60  # seconds
 _cache_lock = threading.RLock()
 
 
-def _cache_get(key: str) -> Optional[pd.DataFrame]:
+def _cache_get(key: str, ttl: float = _CACHE_TTL) -> Optional[pd.DataFrame]:
     with _cache_lock:
         if key in _cache:
             ts, df = _cache[key]
-            if time.time() - ts < _CACHE_TTL:
+            if time.time() - ts < ttl:
                 return df.copy()
             del _cache[key]
     return None
@@ -149,8 +149,9 @@ def fetch_ohlcv(symbol: str, period: str = "1y", interval: str = "1d") -> pd.Dat
     """
     cache_key = f"{symbol}_{period}_{interval}"
 
-    # Check cache first
-    cached = _cache_get(cache_key)
+    # Intraday data moves fast; use a short cache to stay near real time.
+    ttl = _CACHE_TTL if interval in ("1d", "1wk", "1mo") else 15
+    cached = _cache_get(cache_key, ttl)
     if cached is not None:
         return cached
 

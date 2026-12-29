@@ -3,45 +3,49 @@
 {% block content %}
 <div class="flex justify-between items-center mb-6">
     <div>
-        <h1 class="text-3xl font-bold text-violet-400">The Time Machine <span class="text-sm text-gray-500 font-normal">(Historical Stress Testing)</span></h1>
-        <p class="text-gray-400">Replay black-swan events at 1000x speed. How would the Autopilot survive a market crash?</p>
+        <h1 class="text-3xl font-bold text-violet-400">Time Machine <span class="text-sm text-gray-500 font-normal">(Stress Replay)</span></h1>
+        <p class="text-gray-400">Replays a cached benchmark path for the scenario. No random price paths are generated.</p>
     </div>
     <div class="flex gap-4 items-center">
         <select id="scenario-select" class="bg-gray-800 border border-gray-700 rounded px-4 py-2 text-white">
-            <option value="2022_crypto_winter">2022 Crypto Winter (LUNA/FTX)</option>
-            <option value="2020_pandemic">2020 Pandemic Flash Crash</option>
-            <option value="baseline">Baseline Monte Carlo</option>
+            <option value="2022_crypto_winter">2022 Crypto Winter (BTC-USD)</option>
+            <option value="2020_pandemic">2020 Pandemic Flash Crash (SPY)</option>
+            <option value="baseline">Baseline (SPY, latest 500 sessions)</option>
         </select>
-        <button onclick="runStressTest()" id="run-btn" class="bg-violet-600 hover:bg-violet-700 px-6 py-2 rounded font-bold uppercase tracking-wider">Run Simulation</button>
+        <button onclick="runStressTest()" id="run-btn" class="bg-violet-600 hover:bg-violet-700 px-6 py-2 rounded font-bold uppercase tracking-wider">Run Stress Test</button>
     </div>
+</div>
+
+<div id="tm-message" class="bg-gray-800 rounded-lg p-4 border border-gray-700 mb-6 text-sm text-gray-300">
+    No stress test has been run yet. Run one to replay the selected scenario.
 </div>
 
 <div class="grid grid-cols-1 md:grid-cols-4 gap-6 mb-6">
     <div class="bg-gray-800 rounded-lg p-6 border-l-4 border-red-500">
         <h3 class="text-xs font-medium text-gray-400 uppercase">Max Drawdown</h3>
-        <p class="text-2xl font-bold text-red-400" id="kpi-dd">0.0%</p>
+        <p class="text-2xl font-bold text-red-400" id="kpi-dd">—</p>
         <p class="text-xs text-gray-500 mt-1" id="kpi-dd-date">-</p>
     </div>
     <div class="bg-gray-800 rounded-lg p-6 border-l-4 border-yellow-500">
         <h3 class="text-xs font-medium text-gray-400 uppercase">Recovery Time</h3>
-        <p class="text-2xl font-bold text-yellow-400" id="kpi-recovery">0 Days</p>
+        <p class="text-2xl font-bold text-yellow-400" id="kpi-recovery">—</p>
         <p class="text-xs text-gray-500 mt-1">Time to new high-water mark</p>
     </div>
-    <div class="bg-gray-800 rounded-lg p-6 border-l-4 border-pink-500">
-        <h3 class="text-xs font-medium text-gray-400 uppercase">Satellite Vetoes</h3>
-        <p class="text-2xl font-bold text-pink-400" id="kpi-vetoes">0</p>
-        <p class="text-xs text-gray-500 mt-1">Hostile trades blocked</p>
-    </div>
     <div class="bg-gray-800 rounded-lg p-6 border-l-4 border-green-500">
-        <h3 class="text-xs font-medium text-gray-400 uppercase">Capital Saved</h3>
-        <p class="text-2xl font-bold text-green-400" id="kpi-saved">$0</p>
-        <p class="text-xs text-gray-500 mt-1">Drawdown avoided via Veto</p>
+        <h3 class="text-xs font-medium text-gray-400 uppercase">Final Equity</h3>
+        <p class="text-2xl font-bold text-green-400" id="kpi-final">—</p>
+        <p class="text-xs text-gray-500 mt-1">Starting equity $1,000,000</p>
+    </div>
+    <div class="bg-gray-800 rounded-lg p-6 border-l-4 border-violet-500">
+        <h3 class="text-xs font-medium text-gray-400 uppercase">Data Type</h3>
+        <p class="text-2xl font-bold text-violet-400" id="kpi-data-type">—</p>
+        <p class="text-xs text-gray-500 mt-1" id="kpi-source">-</p>
     </div>
 </div>
 
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
     <div class="lg:col-span-2 bg-gray-800 rounded-lg p-6 border border-violet-500/30">
-        <h2 class="text-xl font-bold mb-4 text-violet-400" id="chart-title">Historical Equity Curve</h2>
+        <h2 class="text-xl font-bold mb-4 text-violet-400" id="chart-title">Equity Curve</h2>
         <div id="equity-chart" style="height: 400px;"></div>
     </div>
     <div class="bg-gray-800 rounded-lg p-6 border border-red-500/30">
@@ -51,56 +55,65 @@
 </div>
 
 <div class="bg-gray-800 rounded-lg p-6 border border-gray-700">
-    <h2 class="text-xl font-bold mb-4">Execution Reality Check</h2>
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div>
-            <h3 class="text-sm font-bold text-gray-300 uppercase mb-2">Simulated Slippage Bleed</h3>
-            <p class="text-3xl font-bold text-orange-400" id="kpi-slip">0.0 bps</p>
-            <p class="text-xs text-gray-500 mt-2">Average execution cost during high-volatility crash periods. RL Agent dynamically shifts to passive limits to mitigate this.</p>
-        </div>
-        <div>
-            <h3 class="text-sm font-bold text-gray-300 uppercase mb-2">Final Simulated Equity</h3>
-            <p class="text-3xl font-bold text-white" id="kpi-final">$1,000,000</p>
-            <p class="text-xs text-gray-500 mt-2">Ending capital after surviving the stress test scenario and paying all simulated transaction costs.</p>
-        </div>
-    </div>
+    <h2 class="text-xl font-bold mb-4">Report Notes</h2>
+    <p class="text-sm text-gray-300" id="tm-model-note">—</p>
+    <p class="text-xs text-gray-500 mt-2" id="tm-threshold-note"></p>
+    <p class="text-xs text-gray-500 mt-2">Satellite veto counts, slippage, and "capital saved" are not measured by this stress test and are not shown.</p>
 </div>
 {% endblock %}
 
 {% block scripts %}
 <script>
+function setTmMessage(text) {
+    const el = document.getElementById('tm-message');
+    el.innerText = text;
+    el.classList.remove('hidden');
+}
 async function runStressTest() {
     const btn = document.getElementById('run-btn');
-    btn.innerText = "REPLAYING HISTORY..."; btn.disabled = true;
+    btn.innerText = "RUNNING..."; btn.disabled = true;
     const scenario = document.getElementById('scenario-select').value;
-
     try {
-        await fetch('/api/time_machine/run', {
+        const res = await fetch('/api/time_machine/run', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({scenario: scenario})
         });
-        loadReport();
-    } catch(e) { console.error(e); }
-    finally { btn.innerText = "RUN SIMULATION"; btn.disabled = false; }
+        const data = await res.json();
+        if (!res.ok || data.error) {
+            setTmMessage(`Stress test failed: ${data.error || 'unknown error'}`);
+        } else {
+            await loadReport();
+        }
+    } catch(e) {
+        setTmMessage('Stress test request failed.');
+    } finally {
+        btn.innerText = "Run Stress Test"; btn.disabled = false;
+    }
 }
 
 async function loadReport() {
     try {
-        const r = await fetch('/api/time_machine/report').then(r => r.json());
-        if (r.status === "IDLE") return;
-
-        document.getElementById('chart-title').innerText = r.crash_label;
+        const r = await fetch('/api/time_machine/report').then(res => res.json());
+        if (r.status === "IDLE") {
+            setTmMessage('No stress test has been run yet. Run one to replay the selected scenario.');
+            return;
+        }
+        if (r.error) {
+            setTmMessage(`Report unavailable: ${r.error}`);
+            return;
+        }
+        setTmMessage(r.model_note || r.crash_label || 'Stress test loaded.');
+        document.getElementById('chart-title').innerText = r.crash_label || 'Equity Curve';
         document.getElementById('kpi-dd').innerText = `${r.max_dd_pct}%`;
-        document.getElementById('kpi-dd-date').innerText = `Hit on ${r.max_dd_date}`;
-        document.getElementById('kpi-recovery').innerText = r.recovery_days === 999 ? "NEVER" : `${r.recovery_days} Days`;
-        document.getElementById('kpi-vetoes').innerText = r.vetoes_triggered;
-        const saved = r.illustrative_veto_savings;
-        document.getElementById('kpi-saved').innerText = (saved === undefined || saved === null) ? '—' : `$${Number(saved).toLocaleString()} (illustrative)`;
-        document.getElementById('kpi-slip').innerText = `${r.slippage_bps} bps`;
-        document.getElementById('kpi-final').innerText = `$${r.final_equity.toLocaleString()}`;
+        document.getElementById('kpi-dd-date').innerText = r.max_dd_date ? `Hit on ${r.max_dd_date}` : '-';
+        document.getElementById('kpi-recovery').innerText = (r.recovery_days === null || r.recovery_days === undefined) ? 'Not in window' : `${r.recovery_days} Days`;
+        document.getElementById('kpi-final').innerText = `$${Number(r.final_equity).toLocaleString()}`;
+        document.getElementById('kpi-data-type').innerText = r.is_synthetic ? 'SIMULATED SHOCK' : 'HISTORICAL REPLAY';
+        document.getElementById('kpi-source').innerText = r.data_source || '-';
+        document.getElementById('tm-model-note').innerText = r.model_note || '';
+        document.getElementById('tm-threshold-note').innerText = r.threshold_note || '';
 
-        // Equity Chart
         Plotly.newPlot('equity-chart', [
             { x: r.dates, y: r.equity, type: 'scatter', mode: 'lines', name: 'Equity', line: {color: '#8b5cf6', width: 2}, fill: 'tozeroy', fillcolor: 'rgba(139, 92, 246, 0.1)' }
         ], {
@@ -109,7 +122,6 @@ async function loadReport() {
             margin: {t: 20, b: 40, l: 60, r: 20}, showlegend: false
         }, {responsive: true});
 
-        // Drawdown Chart
         Plotly.newPlot('drawdown-chart', [
             { x: r.dates, y: r.drawdown, type: 'scatter', mode: 'lines', name: 'Drawdown', line: {color: '#ef4444', width: 1}, fill: 'tozeroy', fillcolor: 'rgba(239, 68, 68, 0.2)' }
         ], {

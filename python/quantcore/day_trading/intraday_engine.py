@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 import math
 from ..logging_config import get_logger
 from ..data.provider import fetch_ohlcv
-from ..macro.synthetic_macro import MacroEngine
+from ..macro.fred_macro import MacroEngine
 
 logger = get_logger(__name__)
 
@@ -19,7 +19,7 @@ def apply_macro_filter(signals, macro_regime, last_rvol=1.0, last_rsi=50.0):
     """
     if not macro_regime:
         return signals, None
-    regime = macro_regime.get("regime", "RISK-ON") if isinstance(macro_regime, dict) else str(macro_regime)
+    regime = macro_regime.get("regime", "UNKNOWN") if isinstance(macro_regime, dict) else str(macro_regime)
     filtered = []
     gate_note = None
     for s in signals:

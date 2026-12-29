@@ -23,6 +23,9 @@ META_FILE = "data/.seed_meta.json"
 DATA_DIR = "data/raw/equities"
 MAX_AGE_DAYS = 7
 MAX_BOOTS = 50
+STARTER_SYMBOLS = ["SPY", "QQQ", "IWM", "GLD", "TLT", "BTC-USD", "ETH-USD"]
+# How often the background worker pulls new bars while the server runs.
+REFRESH_INTERVAL_SECONDS = max(30, int(os.getenv("QUANTCORE_REFRESH_INTERVAL", "300")))
 
 # Files whose modification should trigger a reseed
 WATCHED_FILES = [
@@ -80,32 +83,42 @@ def _source_files_changed(meta: dict) -> bool:
     return False
 
 
-def _do_reseed():
-    """Actually reseed the universe (blocking - runs in background thread)."""
+def _do_reseed(engine=None, full: bool = True):
+    """Refresh cached market data (blocking - runs in a background thread).
+
+    ``full=True`` downloads the full history for every cached symbol and the
+    starter set. ``full=False`` appends only new daily bars.
+    """
     import sys
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", ".."))
     try:
-        from web.backend.analytics import AnalyticsEngine
-        engine = AnalyticsEngine()
-        starter = ["SPY", "QQQ", "IWM", "GLD", "TLT", "BTC-USD", "ETH-USD"]
-        existing = engine.get_symbols()
+        if engine is None:
+            from web.backend.analytics import AnalyticsEngine
+            engine = AnalyticsEngine()
+        try:
+            existing = engine.get_symbols()
+        except Exception:
+            existing = []
+        symbols = list(dict.fromkeys([*existing, *STARTER_SYMBOLS]))
         reseeded = 0
-        for sym in starter:
-            # Always re-download to refresh stale data
+        for sym in symbols:
             logger.info(f"Refreshing {sym}...")
             try:
-                engine.add_symbol(sym)
+                if full:
+                    engine.add_symbol(sym)
+                else:
+                    engine.refresh_symbol(sym)
                 reseeded += 1
             except Exception as e:
                 logger.error(f"Failed to refresh {sym}: {e}")
-        logger.info(f"Reseed complete: {reseeded} symbols refreshed")
+        logger.info(f"Price refresh complete: {reseeded}/{len(symbols)} symbols updated")
         return reseeded
     except Exception as e:
         logger.error(f"Reseed failed: {e}")
         return 0
 
 
-def check_and_reseed(force: bool = False) -> dict:
+def check_and_reseed(force: bool = False, engine=None) -> dict:
     """
     Main entry point. Checks all conditions and reseeds if needed.
     Returns a status dict for logging/UI.
@@ -138,7 +151,7 @@ def check_and_reseed(force: bool = False) -> dict:
 
     if needs_reseed:
         logger.info(f"Reseed triggered: {', '.join(reasons)}")
-        reseeded = _do_reseed()
+        reseeded = _do_reseed(engine=engine, full=True)
         # Update meta after successful reseed
         meta["last_seed"] = datetime.now().isoformat()
         meta["boot_count"] = 0  # Reset boot counter after reseed
@@ -152,20 +165,57 @@ def check_and_reseed(force: bool = False) -> dict:
     return status
 
 
-def start_guard_async():
-    """Launch the seed guard only when explicitly enabled.
+def start_guard_async(engine=None):
+    """Refresh price data at boot, then pull new bars in the background.
 
-    Automatic reseeding performs network I/O and writes the watched data tree.
-    Running it at every web startup makes a normal dashboard dependent on the
-    network and can trigger Uvicorn reload loops.
+    The worker runs in a daemon thread so network I/O and parquet writes never
+    block web startup. Pass the app's AnalyticsEngine so the worker shares one
+    DuckDB instance. Set ``QUANTCORE_AUTO_RESEED=false`` to turn it off.
     """
-    if os.getenv("QUANTCORE_AUTO_RESEED", "").lower() not in {"1", "true", "yes"}:
-        logger.info("Automatic reseed disabled; use /api/seed/force or set QUANTCORE_AUTO_RESEED=true")
+    if os.getenv("QUANTCORE_AUTO_RESEED", "").lower() in {"0", "false", "no"}:
+        logger.info("Automatic price refresh disabled via QUANTCORE_AUTO_RESEED")
         return
+
     def _worker():
+        nonlocal engine
         time.sleep(2)  # Let the app fully initialize first
-        check_and_reseed()
+        if engine is None:
+            try:
+                from web.backend.analytics import AnalyticsEngine
+                engine = AnalyticsEngine()
+            except Exception as e:
+                logger.error(f"Price refresh engine failed: {e}")
+                return
+
+        # Boot: refresh every cached symbol with full history so stale caches
+        # (old last bar, missing days) are healed immediately.
+        try:
+            refreshed = _do_reseed(engine=engine, full=True)
+            meta = _load_meta()
+            now = datetime.now().isoformat()
+            meta["last_refresh"] = now
+            meta["last_refresh_symbols"] = refreshed
+            if refreshed:
+                meta["last_seed"] = now
+                meta["boot_count"] = 0
+                meta["source_hashes"] = {path: _file_hash(path) for path in WATCHED_FILES}
+                meta["reseed_count"] = meta.get("reseed_count", 0) + 1
+            _save_meta(meta)
+        except Exception as e:
+            logger.error(f"Boot price refresh failed: {e}")
+
+        # Keep pulling new bars while the server is running.
+        while True:
+            time.sleep(REFRESH_INTERVAL_SECONDS)
+            try:
+                refreshed = _do_reseed(engine=engine, full=False)
+                meta = _load_meta()
+                meta["last_refresh"] = datetime.now().isoformat()
+                meta["last_refresh_symbols"] = refreshed
+                _save_meta(meta)
+            except Exception as e:
+                logger.error(f"Periodic price refresh failed: {e}")
 
     t = threading.Thread(target=_worker, daemon=True, name="seed-guard")
     t.start()
-    logger.info("Background freshness check scheduled")
+    logger.info("Boot price refresh and periodic live refresh scheduled")

@@ -6,7 +6,6 @@
 <div class="flex flex-wrap items-center gap-2 mb-6">
     <div class="flex items-center gap-2">
         <h1 class="text-xl font-extrabold tracking-tight text-white">Dashboard</h1>
-        <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">PRO</span>
     </div>
     <div class="flex-1"></div>
     <div class="flex items-center gap-1.5">
@@ -23,14 +22,14 @@
         <p class="text-xs text-slate-500 mt-1">Double-click row to copy</p>
     </div>
     <div class="qc-card p-4 border-l-4 !border-l-emerald-500">
-        <div class="flex items-center justify-between"><h3 class="text-[11px] font-bold tracking-widest uppercase text-slate-400">Active Strategies</h3><span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span></div>
-        <p class="text-2xl font-black text-emerald-400 mt-1">2</p>
-        <p class="text-xs text-slate-500">Press <kbd class="qc-kbd">G</kbd> <kbd class="qc-kbd">P</kbd> → Paper</p>
+        <div class="flex items-center justify-between"><h3 class="text-[11px] font-bold tracking-widest uppercase text-slate-400">Trades Executed</h3></div>
+        <p class="text-2xl font-black font-mono text-emerald-400 mt-1" id="paper-trades">—</p>
+        <p class="text-xs text-slate-500">From paper ledger</p>
     </div>
     <div class="qc-card p-4 border-l-4 !border-l-cyan-500">
         <h3 class="text-[11px] font-bold tracking-widest uppercase text-slate-400">System Status</h3>
-        <p class="text-2xl font-black text-emerald-400 mt-1" id="system-status">Active</p>
-        <p class="text-xs text-slate-500" id="status-detail">All engines nominal</p>
+        <p class="text-2xl font-black text-slate-400 mt-1" id="system-status">Checking…</p>
+        <p class="text-xs text-slate-500" id="status-detail">Waiting for engine state</p>
     </div>
     <div class="qc-card p-4 border-l-4 !border-l-violet-500">
         <h3 class="text-[11px] font-bold tracking-widest uppercase text-slate-400">Last Update</h3>
@@ -109,8 +108,25 @@ async function loadDashboard() {
 
         _dashData = {overview, signals, performance, symbols};
         document.getElementById('total-symbols').textContent = overview.total_symbols;
-        document.getElementById('last-update').textContent = new Date(overview.last_update).toLocaleString();
+        document.getElementById('last-update').textContent = overview.last_update ? new Date(overview.last_update).toLocaleString() : '—';
         document.getElementById('footer-symbols').textContent = `${overview.total_symbols} symbols`;
+
+        // System status from the analytics overview. No fixed "Active" label.
+        const statusEl = document.getElementById('system-status');
+        const detailEl = document.getElementById('status-detail');
+        if (overview.system_status === 'Active' && !overview.error) {
+            statusEl.textContent = 'Active';
+            statusEl.className = 'text-2xl font-black text-emerald-400 mt-1';
+            detailEl.textContent = 'Analytics engine ready';
+        } else {
+            statusEl.textContent = 'Degraded';
+            statusEl.className = 'text-2xl font-black text-red-400 mt-1';
+            detailEl.textContent = overview.error || 'Analytics engine unavailable';
+        }
+
+        document.getElementById('paper-trades').textContent =
+            (performance.trades_executed === null || performance.trades_executed === undefined)
+                ? '—' : Number(performance.trades_executed).toLocaleString();
         // Latest prices - sortable mini-table
         const pricesDiv = document.getElementById('latest-prices');
         pricesDiv.innerHTML = '';
@@ -140,18 +156,38 @@ async function loadDashboard() {
             signalsDiv.appendChild(row);
         });
 
-        // Performance metrics
+        // Performance metrics (measured from the paper ledger only)
         const metricsDiv = document.getElementById('performance-metrics');
         metricsDiv.innerHTML = '';
+        const metricLabels = {
+            trades_executed: 'Trades Executed',
+            open_positions: 'Open Positions',
+            net_pnl: 'Net P&L (cost basis)',
+            avg_slippage_bps: 'Avg Slippage'
+        };
+        const metricDisplay = (key, value) => {
+            if (value === null || value === undefined) return '—';
+            if (typeof value !== 'number') return String(value);
+            if (key === 'net_pnl') return (value < 0 ? '-$' : '$') + Math.abs(value).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+            if (key === 'avg_slippage_bps') return value.toFixed(2) + ' bps';
+            return Number.isInteger(value) ? value.toLocaleString() : value.toFixed(2);
+        };
         for (const [key, value] of Object.entries(performance)) {
-            if (key==='message') continue;
-            const label = key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
-            const display = value===null ? '—' : (typeof value === 'number' ? value.toFixed(2) : String(value));
+            if (key==='message' || key==='error' || key==='degraded') continue;
+            const label = metricLabels[key] || key.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase());
+            const display = metricDisplay(key, value);
             const card = document.createElement('div');
             card.className = 'qc-card p-3';
             card.innerHTML = `<div class="text-[11px] font-bold tracking-widest uppercase text-slate-500">${esc(label)}</div><div class="text-lg font-mono font-bold text-white mt-1">${esc(display)}</div>`;
             metricsDiv.appendChild(card);
         }
+        if (performance.message || performance.error) {
+            const note = document.createElement('p');
+            note.className = 'col-span-2 text-xs text-slate-500 mt-1';
+            note.textContent = performance.error || performance.message;
+            metricsDiv.appendChild(note);
+        }
+        if (performance.trades_executed === undefined) document.getElementById('paper-trades').textContent = '—';
     } catch (error) {
         console.error('Error loading dashboard:', error);
     }
