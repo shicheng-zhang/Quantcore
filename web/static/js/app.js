@@ -38,7 +38,6 @@ document.addEventListener('DOMContentLoaded', () => {
   initQuickSymbol();
   initSidebarFilter();
   initFavorites();
-  initToasts();
 });
 
 // ——— Density ———

@@ -10,6 +10,41 @@
     wireCommandMode();
     verifyAudit(true);
     wireSystemStatus();
+    wireDataFreshness();
+  }
+
+  // ——— Header data freshness (from /api/seed/status) ———
+  function wireDataFreshness() {
+    const dot = document.getElementById('data-dot');
+    const el = document.getElementById('data-updated');
+    if (!dot || !el) return;
+    const refresh = async () => {
+      try {
+        const res = await fetch('/api/seed/status');
+        const d = await res.json();
+        if (!res.ok || d.error) throw new Error('bad status');
+        const raw = d.last_refresh;
+        if (!raw || raw === 'never') {
+          dot.className = 'w-2 h-2 rounded-full bg-red-500';
+          el.textContent = 'never refreshed';
+          el.title = 'No market data refresh has run yet';
+          return;
+        }
+        const t = new Date(raw);
+        const hhmm = isNaN(t) ? String(raw).slice(11, 16) : t.toTimeString().slice(0, 5);
+        const age = d.data_age_days;
+        const colour = age == null ? 'bg-slate-500' : age <= 4 ? 'bg-emerald-500' : age <= 7 ? 'bg-amber-500' : 'bg-red-500';
+        dot.className = `w-2 h-2 rounded-full ${colour}`;
+        el.textContent = hhmm;
+        el.title = `Last refresh ${String(raw).replace('T', ' ').slice(0, 19)} · ${d.last_refresh_symbols || 0} symbols · newest bar ${age == null ? '—' : age + ' days old'}`;
+      } catch (e) {
+        dot.className = 'w-2 h-2 rounded-full bg-red-500';
+        el.textContent = '—';
+        el.title = 'Could not read market data status';
+      }
+    };
+    refresh();
+    setInterval(refresh, 30000);
   }
 
   // ——— Footer system status (from /api/overview, not a fixed label) ———
@@ -153,14 +188,16 @@
       return;
     }
     if (chip) {
-      const head = QC.fmt.hash(r.head);
       if (r.valid) {
         chip.set('ok', `AUDIT ✓ ${QC.fmt.int(r.entries)}`, `chain verified · head ${r.head}\n${r.algorithm}`);
+      } else if (r.msg === 'No ledger found' || r.chain_breaks === undefined) {
+        chip.set('unknown', 'AUDIT —', 'No ledger entries yet');
       } else {
         chip.set('broken', `AUDIT ✗ ${QC.fmt.int(r.chain_breaks)}w`,
           `chain broken · ${QC.fmt.int(r.anomaly_count)} anomalies · ${QC.fmt.int(r.chain_breaks)} chain breaks\n${r.diagnosis}`);
       }
-      chip.dataset.head = r.head || '';
+      const chipEl = document.getElementById('footer-audit');
+      if (chipEl) chipEl.dataset.head = r.head || '';
     }
     if (!quiet) {
       window.toast?.(r.valid

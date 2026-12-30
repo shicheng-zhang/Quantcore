@@ -181,9 +181,9 @@ QC.renderCommandResult = function (cmd, args, result) {
 QC.summarise = function (cmd, r) {
   switch (cmd.pattern) {
     case 'verify':
-      return r.valid
-        ? `ledger verified · ${r.entries.toLocaleString()} entries · head ${r.head}`
-        : `ledger BROKEN · ${r.entries.toLocaleString()} entries · ${r.anomaly_count} anomalies · ${r.chain_breaks} breaks`;
+      if (r.valid) return `ledger verified · ${r.entries.toLocaleString()} entries · head ${r.head}`;
+      if (r.msg === 'No ledger found' || r.chain_breaks === undefined) return 'no ledger entries yet';
+      return `ledger BROKEN · ${r.entries.toLocaleString()} entries · ${r.anomaly_count} anomalies · ${r.chain_breaks} breaks`;
     case 'head':
       return `head ${r.head} · ${Number(r.entries).toLocaleString()} entries`;
     case 'paper SYMBOL SIDE QTY [ALGO]':
@@ -216,12 +216,13 @@ QC.confirm = function (title, body) {
 };
 
 // ——— Live tape ———
-// Streams fills from /ws/tape. Reconnects with backoff, exposes msg/latency
-// counters, and renders a dense monospace ticker.
+// Polls /api/tape every 2 seconds (no WebSocket in the C server) and pushes
+// newly seen fills to listeners with the same event shape as before.
 QC.tape = (function () {
   const queue = [];
   const listeners = [];
-  let ws = null, retry = 0, connected = false, msgs = 0, dropped = 0;
+  let timer = null, retry = 0, connected = false, msgs = 0, dropped = 0, ready = false;
+  const seen = new Set();
 
   function push(item) {
     queue.unshift(Object.assign({ at: Date.now() }, item));
@@ -229,28 +230,54 @@ QC.tape = (function () {
     listeners.forEach(fn => { try { fn(item, queue); } catch {} });
   }
 
-  function connect() {
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    try { ws = new WebSocket(`${proto}//${location.host}/ws/tape`); } catch (e) { schedule(); return; }
-
-    ws.onopen = () => { connected = true; retry = 0; push({ kind: 'sys', text: 'tape connected', tone: 'ok' }); };
-    ws.onmessage = (ev) => {
+  function ingest(trades) {
+    // trades are newest-first arrays: [ts, symbol, side, qty, price, slippage_bps, commission]
+    const fresh = [];
+    for (const t of trades) {
+      if (!Array.isArray(t) || t.length < 5) continue;
+      const key = t.slice(0, 7).join('|');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (seen.size > 1000) seen.delete(seen.values().next().value);
+      fresh.push(t);
+    }
+    fresh.reverse(); // oldest first so newest ends at the front of the queue
+    for (const t of fresh) {
+      if (!ready) continue;
       msgs++;
-      let m; try { m = JSON.parse(ev.data); } catch { return; }
-      const tone = m.side === 'BUY' ? 'buy' : 'sell';
+      const tone = t[2] === 'BUY' ? 'buy' : 'sell';
       push({
         kind: 'fill',
-        symbol: m.symbol, side: m.side, qty: m.qty, price: m.fill_price,
-        slip: m.slippage_bps, algo: m.algo || '', text: '', tone,
+        symbol: t[1], side: t[2], qty: t[3], price: t[4],
+        slip: t[5], algo: '', text: '', tone,
       });
-    };
-    ws.onclose = () => { connected = false; push({ kind: 'sys', text: 'tape disconnected', tone: 'warn' }); schedule(); };
-    ws.onerror = () => { try { ws.close(); } catch {} };
+    }
+    if (!ready) {
+      ready = true;
+      push({ kind: 'sys', text: 'tape polling connected', tone: 'ok' });
+    }
   }
 
-  function schedule() {
-    retry = Math.min(retry + 1, 6);
-    setTimeout(connect, Math.min(1000 * 2 ** retry, 30000));
+  async function poll() {
+    try {
+      const res = await fetch('/api/tape', { cache: 'no-store' });
+      if (!res.ok) throw new Error('tape ' + res.status);
+      const data = await res.json();
+      connected = true;
+      retry = 0;
+      ingest(Array.isArray(data.trades) ? data.trades : []);
+    } catch (e) {
+      if (connected) push({ kind: 'sys', text: 'tape disconnected', tone: 'warn' });
+      connected = false;
+      retry = Math.min(retry + 1, 6);
+    } finally {
+      const delay = retry ? Math.min(1000 * 2 ** retry, 30000) : 2000;
+      timer = setTimeout(poll, delay);
+    }
+  }
+
+  function connect() {
+    if (timer === null) poll();
   }
 
   return {
