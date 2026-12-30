@@ -1,47 +1,81 @@
 # Architecture
 
-QuantCore is organized into six layers. Each can evolve independently, keeping research, execution, and presentation loosely coupled.
+QuantCore 1.2.1 is one C11 binary (`build/quantcore`) plus a static browser UI.
+All server-side code is C. The browser code is HTML, CSS, and JS.
 
 ## Layers
 
-1. **Data providers** — yfinance (primary) with automatic Stooq CSV fallback. Local caches: parquet `data/raw/equities/` (daily, durable) + DuckDB tick store `data/ticks.duckdb` (`ticks`, `bars_1m` aggregated to `5m/15m/1h`, `tod_volume` per 5m slot for `rvol`). Provider fallback includes 60s TTL `live_cache` to avoid hammering.
-2. **Storage** — DuckDB for `analytics.db` + `paper_broker.duckdb` + `ticks.duckdb`; parquet for history; memory-mapped `HiveMindState` 605B (`pack(1)`, `static_assert`) between Python/C++ with atomic double helpers for unaligned doubles.
-3. **C++ computational core** — two engines:
-   - `quantcore_cpp` (pybind11): `DataEngine` (parquet view, SQL whitelist), `FeatureEngine` (12 methods: `rolling_mean/std/zscore` (NaN prefix), `order_book_imbalance`, `queue_imbalance`, `cumulative_delta`, `delta_imbalance`, `kyle_lambda`, `effective_spread_bps`, `vpin`, `intraday_volume_profile` (24-bin POC/VAH/VAL), `rvol`, `aggregate_ticks_to_bars`, `parkinson`/`garman_klass`), `RiskEngine` (post-trade concentration, `max_intraday_loss 2%`, `max_trades/day 50`, `max_consecutive_losses 5`, `flat_deadline 15:55 ET`, `hold 120m`, session TOD checks).
-   - `nexus_core`: simulated microstructure engine with one live Binance feed (`btcusdt@trade`). `2M` ring with a **mutex-serialized producer** and a lock-free single consumer (heap-allocated buffer), quantized price LOB `map<double,PriceLevel>` (`cent` tick, `MAX 1024/side`, walk-back), `MicrostructureSim` (unified `η=0.15, ADV=50000`, synthetic Poisson flow), bidirectional `GhostExchange` (queue `child/1000*(1+10σ)`, BUY/SELL directional execution reality with permanent impact, runs on a worker thread without wall-clock sleep), `InstitutionalOps` SOR `70/30` lit/dark (`0.5-2.0bps` improvement via `thread_local mt19937`) + active regulatory surveillance kill-switch hook (500ms cycle), `MerkleLedger` SHA-256 chain truncated to 64 bits + `prev_hash` + `flock()` cross-process lock + rotation marker (renames old file to `.1`), `RLPolicy` clamped thresholds. Objects are created in `main()` after `data/` exists; the mmap bridge is unmapped on shutdown.
-4. **Python research layer** — backtester (lagged `w_{t-1}·r_t`, `turnover L1/2`), HRP (inverse-variance `w=1/σ²/Σ1/σ²`), Deflated Sharpe Ratio (`Var=(1-skew·SR+(kurt-1)/4·SR²)/T`, `T=n_obs`), StatArb (`y-βx-α`, `HL=-ln2/λ`, purged CV lagged), alpha hunter (demeaned Pearson `r(k)`), VolSurface (synthetic `0.05m+0.10m²` disclosed), Black-Scholes (`rho`, `vega/vega_1pct`, `theta_calendar/trading`), `prediction_suite` (Wilder ATR `ewm α=1/14`, OU `θ(μ-P)dt` without `×10`, log gravity), `TickStore` (DuckDB).
-5. **FastAPI backend** — seven routers (analytics, ws, infra, ops, execution, research, broker) with resilient `state.init_state` (per-singleton `try/except`, stub `Analytics` + Python fallback if `quantcore_cpp` missing → `200 {error}` not 500 crash), `require_control_access` loopback/token, `asyncio.to_thread` for blocking.
-6. **Dashboard / UI 1.1** — Jinja2 + Plotly + Tailwind, `PRO/LEARN` wiki drawer + **power-user layer**: top bar (`⌘K` palette, `/` symbol jump, `Alt+T/D/Y`), collapsible sidebar (`280px`, filter, favorites `★`, recent `G` history), `◫▭▢` density (`compact/comfortable/spacious` via CSS vars `--qc-*`), `light/dark` themes, `qc-table` sortable (`dblclick` copy), `qc-toast`, `skeleton`, status bar, `skip-link`, `light` RPATH fallback.
+1. **Data** — daily CSVs in `data/csv/equities/` (14 symbols) are the primary
+   offline source. `src/provider.c` parses CSV and, when built with
+   `QC_HAVE_CURL`, fetches Stooq/Yahoo daily bars. `src/market_data.c` loads
+   price matrices (cap 6,000 daily bars per symbol) for research. The SQLite
+   tick store (`src/tick_store.c`) holds `ticks`, `bars_1m`, and `tod_volume`
+   (1m → 5m/15m aggregation, 24-bin volume profile). `src/macro.c` reads FRED
+   series (`VIXCLS`, `DGS10`, `DTWEXBGS`) with a 1-hour JSON cache, and
+   `src/alt_data.c` reads RSS headlines with a C lexicon scorer.
+2. **Storage** — SQLite 3 (`data/paper_broker.db`) for the paper ledger and
+   tick store; atomic JSON files for reports and UI state under `data/`;
+   memory-mapped 605-byte `HiveMindState` (`data/hivemind.dat`); append-only
+   audit chain (`data/audit_ledger.bin`). JSON caches include
+   `data/macro_fred.json` and `data/satellite_feed.json`.
+3. **C core and research** — `feature_engine.c`, `risk_engine.c`,
+   `validation.c`, `black_scholes.c`, `backtester.c`, `portfolio.c` (HRP
+   inverse-variance, original asset order), `stat_arb.c`, `alpha_hunter.c`,
+   `prediction.c`, `slippage.c`, `exec_algos.c`, `broker.c`, `cio.c`,
+   `day_trading.c`, `time_machine.c`.
+4. **C engine (Nexus)** — `order_book.c`, `spsc_queue.c` (pthread-mutex
+   producer, lock-free single consumer), `microstructure.c`, `ghost_exchange.c`,
+   `institutional_ops.c`, `rl_policy.c` (heuristic policy), `audit_ledger.c`
+   (SHA-256 chain truncated to 64 bits, `prev_hash`, `flock()`, rotation
+   marker), `hivemind.c`, `hivemind_daemon.c`, `engine_main.c`.
+5. **C server and API** — `http_server.c` (HTTP/1.1 over POSIX sockets),
+   `json.c`, `security.c` (same-origin check; loopback or
+   `QUANTCORE_CONTROL_TOKEN` for control routes), `api.c` and `api_extra.c`
+   (56 JSON routes), `pages.c` (serves `web/static/pages/*.html`),
+   `supervisor.c` (child PIDs for `nexus`, `hivemind`, `surveillance`).
+6. **Browser UI** — 22 static HTML pages in `web/static/pages/`, JS in
+   `web/static/js/` (`app.js`, `console.js`, `console-init.js`, vendored
+   Plotly and Tailwind), and `web/static/css/style.css`. There is no template
+   engine. Pages load data with `fetch()` from `/api/*`; `console.js` polls
+   `/api/tape` every 2 s (no WebSocket).
 
 ## Data flow
 
 ```
-Market data (yfinance/Stooq → local parquet → tick store ticks/bars_1m)
-  -> provider fallback + TickStore aggregation (1m →5m/15m)
-  -> DuckDB views + intraday volume profile (24-bin, POC/VAH/VAL)
-  -> feature generation (C++ 12 methods + VWAP/TOD) or Python fallback if quantcore_cpp missing
-  -> strategy / research (backtester lagged, HRP inverse-var, DSR T=n_obs, StatArb β+α, alpha demeaned)
-  -> risk checks (C++ session-aware: intraday loss 2%, consecutive losses 5, flatDeadline)
-  -> paper broker / execution (unified η=0.15, ADV 50k/1e6)
-  -> dashboard 1.1 power UI (command palette, sortable tables, skeletons) + REST API (degraded 200 {error} not 500)
+Daily CSVs data/csv/equities/ (+ optional online fetch with QC_HAVE_CURL)
+  -> CSV parser and price matrix (6,000 daily bar cap)
+  -> SQLite tick store / paper ledger
+  -> feature and research math (C)
+  -> risk gate (session-aware: loss limits, trades/day, flat deadline 15:55 ET)
+  -> paper broker / execution algos (Almgren-Chriss, MARKET/VWAP/TWAP)
+  -> HTTP JSON API (56 routes) + static HTML pages (poll /api/tape every 2 s)
 ```
 
 ## Inter-process communication
 
-The Hive-Mind bridge links Python and C++ through a packed 605-byte memory-mapped struct (`data/hivemind.dat`). Both sides verify the layout at startup: Python asserts each field offset, and the C++ header carries a matching `static_assert`. This catches struct drift before it causes silent corruption.
+The Hive-Mind bridge is a packed 605-byte memory-mapped struct
+(`data/hivemind.dat`). The C header checks the layout at compile time. The
+engine audit chain (`data/audit_ledger.bin`) uses `flock()` and a rotation
+marker.
 
 ## Process management
 
-A single local supervisor (`python/scripts/supervisor.py`) owns child PIDs for `web`, `nexus`, `hivemind`, and `surveillance`. The Infrastructure TUI terminates processes by exact PID rather than pattern-matching, so stopping one service never touches unrelated processes.
+`quantcore supervisor start|stop|status <nexus|hivemind|surveillance>` tracks
+child processes and writes `data/runtime/supervisor.json`. The supervisor stops
+processes by exact PID.
 
 ## Key directories
 
 ```
-cpp/          C++ analytics core (pybind11 module)
-nexus/        C++ simulated microstructure engine
-python/       quantcore package (research, broker, data, strategies)
-web/          FastAPI backend + templates + static assets
-config/       system.yaml
-data/         runtime data, caches, logs (gitignored)
-tests/        pytest suite
+src/         C sources (core, engine, server, API, CLI)
+include/     C headers (quantcore/ and nexus/)
+tests/       C test programs (make test)
+web/static/    Served pages, JS, and CSS
+data/csv/      Shipped daily CSV seed data (14 symbols)
+data/          Runtime databases, caches, and logs (gitignored)
 ```
+
+The old Python/C++ stack, old templates and backend, old build trees, old
+data files, `config/system.yaml`, and the one-time Python conversion tools
+are moved out of the repository to `../Quantcore-backup/legacy-files-2026-12-29/`.
+They are not built or used by the C server.

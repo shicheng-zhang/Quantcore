@@ -3,67 +3,74 @@
 ## Repository layout
 
 ```
-cpp/            C++ analytics core compiled into quantcore_cpp.so
-nexus/          Standalone C++ simulated microstructure engine (nexus_core)
-python/         The quantcore Python package
-  quantcore/
-    broker/     Paper + Alpaca brokers, DuckDB ledger (unified η=0.15)
-    data/       Provider fallback, seed guard, tick_store (DuckDB ticks/bars_1m/tod_volume)
-    portfolio/  HRP optimizer (inverse-variance)
-    research/   Backtester (lagged), DSR (Lo T=n_obs), StatArb (β+α), alpha hunter (demeaned Pearson), prediction_suite (Wilder ATR, log OU)
-    risk/       Risk Committee gauntlet (strategy-aware stress, relative friction)
-    vol/        Black-Scholes (rho, vega/theta dual), vol surface
-    strategy/   Strategy base classes
-    hivemind/   Python side of IPC daemon (atomic double helpers)
-    nlp/        VaderEngine score_with_confidence
-    macro/      MacroEngine (synthetic, gated)
-    day_trading/ IntradayEngine (RVOL/GAP/delta/VWAP bands/POC) + IntradaySignalEngine
- web/
-  backend/      FastAPI app + routers (resilient state.init_state, Python fallback, 200 {error} not 500)
-  templates/    Jinja2 pages (1.1 power UI: base, dashboard, day_trading, nexus)
-  static/       CSS tokens --qc-* + JS command palette/hotkeys
- config/         system.yaml (risk intraday fields)
- tests/          pytest suite (covers DSR T, HRP inv-var, BS rho, ATR Wilder)
- scripts/        supervisor, seed, train, live entrypoints
+Makefile              one build: library + binary + launcher
+include/quantcore/    core math, risk, research, broker, server headers
+include/nexus/        engine headers (order book, sim, ledger, SOR)
+src/                  C sources
+tests/                C test programs (make test)
+web/
+  static/pages/         served static HTML pages (22 pages)
+  static/js/            app.js, console.js, console-init.js, vendored libs
+  static/css/           style.css
+data/
+  csv/equities/         shipped daily CSV seed data (14 symbols)
+  paper_broker.db       SQLite paper ledger and tick store (runtime)
+  runtime/              supervisor state and logs (runtime)
 ```
+
+The old stack and the one-time conversion tools are out of the repository,
+in `../Quantcore-backup/legacy-files-2026-12-29/`.
 
 ## Build
 
-The C++ components are built by `setup.sh`. To rebuild manually:
+Dependencies: a C11 compiler, `make`, OpenSSL, SQLite 3, pthread, and libm.
+libcurl headers are optional; online feeds build only with `QC_HAVE_CURL`.
 
 ```bash
-# Analytics core (pybind11 module)
-mkdir -p build && cd build && cmake .. && make -j$(nproc)
-cp quantcore_cpp*.so ../python/quantcore/quantcore_cpp.so
+sudo apt-get install -y build-essential libssl-dev libsqlite3-dev
+make                 # builds build/libquantcore.a, build/quantcore, build/quantcore-run
+./build/quantcore-run   # starts the server on a free port and opens the browser
+```
 
-# Nexus engine
-cd nexus && mkdir -p build && cd build && cmake .. && make -j$(nproc)
+Optional online feeds:
+
+```bash
+sudo apt-get install -y libcurl4-openssl-dev
+make CFLAGS="-std=c11 -O2 -Wall -Wextra -Wpedantic -DQC_HAVE_CURL"
 ```
 
 ## Adding a market symbol
 
-Use the dashboard (Add Symbol) or call `AnalyticsEngine.add_symbol()`. Data is fetched through the provider fallback and cached as parquet under `data/raw/equities/`.
+Put a daily CSV at `data/csv/equities/<SYMBOL>.csv` with the header
+`Date,Open,High,Low,Close,Volume`. The symbol list is read from that directory.
+There is no online fetch in the default offline build.
 
 ## Adding an API endpoint
 
-1. Choose the appropriate router under `web/backend/api/`.
-2. Add the route. Use `state.<singleton>` for shared services, and `Depends(require_control_access)` for any endpoint that mutates trading or process state.
-3. Offload blocking work with `asyncio.to_thread`.
-4. Add a test under `tests/`.
+1. Add the handler in `src/api.c` or `src/api_extra.c` (declare it in
+   `src/api_common.h` if it lives in `api_extra.c`).
+2. Call `qc_api_control(req, res)` in any handler that changes trading or
+   process state.
+3. Register the route in `qc_api_routes[]` in `src/api.c`.
+4. Add tests under `tests/test_*.c` and run `make test`.
 
 ## Adding a dashboard page
 
-1. Create `web/templates/<page>.html` extending `base.html`.
-2. Register a route in `web/backend/main.py` returning the template.
-3. Add a nav link in `base.html`.
+1. Create `web/static/pages/<page>.html` (copy a page for the shared layout).
+2. Add a page handler in `src/pages.c` and register the route in
+   `qc_api_routes[]`.
+3. Add a nav link in the sidebar HTML.
+4. Rebuild with `make`.
 
 ## Testing
 
 ```bash
-pytest -q
+make test
 ```
 
-Full stability gate (compile checks + syntax + tests):
+The C test suite has 9 programs and 10,234 checks.
+
+Full stability gate (clean build, tests, whitespace check):
 
 ```bash
 bash scripts/verify_stability.sh
@@ -71,7 +78,9 @@ bash scripts/verify_stability.sh
 
 ## Conventions
 
-- Routers access shared services via `state.<name>` (never import the singleton directly).
-- Keep changes modular; prefer extending routers and services over editing unrelated modules.
-- Use the centralized logger (`get_logger(__name__)`), not `print()`.
-- Avoid bare `except:`; catch `Exception` and log.
+- Server-side code is C11 only. Do not add a runtime in another language.
+- Browser code is HTML, CSS, and JS only. No template engine.
+- Prefix `qc_` for core and `nexus_` for engine symbols. Types end in `_t`.
+- Keep `-Wall -Wextra -Wpedantic` clean.
+- Keep data honesty: label simulated data, and do not call a heuristic a
+  learned model.
