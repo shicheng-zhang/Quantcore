@@ -1,5 +1,50 @@
 # QuantCore Releases
 
+## V1.2-Stable — C Stack Release (v1.2.1)
+
+**Status:** Stable — C11 server, engine, API, CLI, and one-command launcher (2026-12-29)
+
+The server-side stack now runs in C only (`src/`, `include/`, `tests/`). The browser UI stays HTML,
+CSS, and JS under `web/static/`. The repository uses a standard root layout: `Makefile`,
+`include/quantcore/`, `include/nexus/`, `src/`, `tests/`, `web/static/`, and `data/csv/equities/`.
+
+### Highlights
+- **One C binary** — `make` builds `build/libquantcore.a` and
+  `build/quantcore` with SQLite 3, OpenSSL, pthread, and libm. libcurl is
+  optional for online feeds (`QC_HAVE_CURL`).
+- **One-command launcher** — `build/quantcore-run` (also `make run`) finds the project root,
+  starts `quantcore serve` on the first free port from 8000, waits for `/api/health`, and opens
+  the browser. It accepts `--port`, `--host`, `--no-browser`, and `--help`, and logs to
+  `data/runtime/server.log`. Press Ctrl+C to stop it.
+- **Storage** — SQLite replaces DuckDB (`paper_broker.db`, tick store); daily
+  CSVs in `data/csv/equities/` replace runtime parquet reads.
+- **Core and research** — feature engine, risk engine, validation, Black-Scholes,
+  backtester, HRP (original asset order), StatArb, alpha hunter, prediction
+  suite, slippage, execution algos, paper broker, CIO metrics.
+- **Nexus engine** — order book, SPSC queue, microstructure sim, GhostExchange,
+  institutional SOR, heuristic RL policy, audit hash chain with restart resume,
+  Hive-Mind mmap bridge.
+- **Server and API** — hand-written HTTP/1.1 server, 56 JSON routes, same-origin
+  and loopback/token control guard, static page server, process supervisor, CLI.
+- **UI** — 22 static HTML pages generated once from the Jinja templates, tape
+  polling every 2 s (no WebSocket or template engine), Trends period and
+  interval toggles fixed (1 Day / 1 Week; explicit chart x-axis range).
+- **Tests** — `make test` runs 9 test programs: 10,234 checks, 0 failures,
+  0 compile warnings; CI runs the same command.
+
+Legacy Python/C++ sources, parquet seed files, and one-time conversion tools were removed from
+the repository (kept outside it in `../Quantcore-backup/`); they are not required to run the server.
+
+Known differences from the old stack: RL training returns `NOT_REQUIRED`
+(heuristic policy only); the C RNG differs from numpy for synthetic intraday
+bars; sentiment uses a C lexicon, not VADER; the YAML config parser is not
+implemented (compiled defaults are used); Alpaca and online feeds stay
+degraded offline.
+
+The release notes below describe the legacy Python/C++ stack and are kept for
+history.
+
+
 ## V1.2.1-Patch — Engine Hardening & Surveillance Integration
 
 **Status:** Stable — HFT engine concurrency hardening & live surveillance hook (04/10/26)
@@ -11,7 +56,7 @@
 - **Bidirectional GhostExchange**: Extended `GhostExchange::simulate_execution` with directional `Side` support, ensuring execution reality properly applies negative slippage and permanent impact to liquidation (SELL) orders.
 - **Paper Broker Test Alignment**: Updated `tests/test_edge_cases.py` to test 200 shares under dynamic Almgren-Chriss slippage, restoring 100% pass rate (36/36 tests passing).
 
-## V1.2-Stable — Day-Trading Power Release
+## V1.2 — Day-Trading Power Release (pre-C)
 
 **Status:** Stable — day-trading-first, power-user overhaul (24/09/26)
 

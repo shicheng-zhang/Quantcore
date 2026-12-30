@@ -69,7 +69,7 @@ This builds and runs 9 test programs (`test_core`, `test_data`, `test_engine`, `
 
 ## Project status
 
-Version 1.2.1 is the current stable release (day-trading-first). Some advanced modules remain `EXP`. See `RELEASES.md` for what changed and `ROADMAP.md` for what's next.
+Version 1.2.1 is the current stable release, tagged `V1.2-Stable` (C stack, day-trading-first). Some advanced modules remain `EXP`. See `RELEASES.md` for what changed and `ROADMAP.md` for what's next.
 
 ## Documentation
 
