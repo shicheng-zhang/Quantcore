@@ -1,6 +1,11 @@
 # QuantCore 1.2 — Remediation Masterplan
 
-**Status:** Read-only assessment (no code has been modified yet)
+> **Historical document.** This assessment covers the legacy Python/C++ stack
+> (`python/`, `cpp/`, `nexus/`, `web/backend/`). QuantCore 1.2.1 replaces that
+> stack with C under `src/` and `include/` and static pages under `web/static/`. Keep this file
+> for history only; see `ARCHITECTURE.md` for the current design.
+
+**Status:** Historical read-only assessment of the legacy stack
 **Generated from:** Full codebase review of `cpp/`, `nexus/`, `python/`, `web/`, `tests/`, docs, and git history
 **Scope:** Everything that should be seriously fixed before this codebase is considered production-ready or even robustly maintainable.
 

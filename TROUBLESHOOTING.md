@@ -1,51 +1,86 @@
 # Troubleshooting
 
-Real issues encountered during the 1.0 hardening pass, and their fixes.
-
-## `ImportError: libduckdb.so: cannot open shared object file`
-
-The C++ extension links against DuckDB's shared library. As of 1.0 the build bakes an `$ORIGIN` RPATH into `quantcore_cpp.so` and `setup.sh` copies `libduckdb.so` next to it, so the loader finds it without environment hacks. If you still see this error, rebuild cleanly:
-
-```bash
-rm -rf build && bash setup.sh
-```
-
-Do not paper over it with `LD_LIBRARY_PATH`; fix the RPATH.
-
-## Dashboard loads but charts are empty / "provider failed"
-
-Market-data providers rate-limit. QuantCore serves the local parquet cache when live fetches fail, so charts should still render (possibly stale). To force a live refresh, set `QUANTCORE_PREFER_LIVE_DATA=true`. If a symbol has never been cached, add it first.
-
-## The kill switch / stop buttons don't stop a process
-
-Process termination targets exact PIDs found via `psutil`. If a process won't stop, confirm it actually matches the expected command line (`ps aux | grep nexus_core`). The supervisor (`python/scripts/supervisor.py status`) shows what it is tracking.
-
-## DuckDB "database is locked" on reload
-
-Database connections are created in the FastAPI lifespan (worker process only) so the Uvicorn reloader doesn't hold a lock across forks. If you see lock errors after a code change, restart the server cleanly rather than relying on auto-reload.
+Known issues and fixes for the C stack.
 
 ## Build fails
 
-Ensure GCC 13+ and CMake 3.24+. DuckDB compiles from source and needs several GB of disk and RAM. On low-memory machines, build with fewer parallel jobs (`make -j2`).
-
-## Tests fail after a data change
-
-Some tests rely on the seeded universe. Re-seed with:
+Install the C toolchain and headers, then rebuild cleanly:
 
 ```bash
-python3 python/scripts/seed_universe.py
+sudo apt-get install -y build-essential libssl-dev libsqlite3-dev
+make clean && make
 ```
 
-Then re-run `pytest -q`.
+The build needs GCC or Clang with C11 support. Online feeds also need
+`libcurl4-openssl-dev` and `-DQC_HAVE_CURL`.
 
-## CMakeCache directory mismatch after repository move / rename
+## Server does not start or port is in use
 
-If the repository folder is moved or renamed (e.g. from `Quantcore` to `5133-WALL`), CMake will error on stale paths in `CMakeCache.txt`:
+Check for another process on the port and pick a free one:
 
 ```bash
-rm -rf nexus/build/CMakeCache.txt nexus/build/CMakeFiles nexus/build/_deps/*-subbuild
-cmake -B nexus/build -S nexus
-make -C nexus/build -j$(nproc)
+./build/quantcore serve --host 127.0.0.1 --port 8099
+curl http://127.0.0.1:8099/api/health
 ```
 
-Similarly, update any virtual environment shebangs in `.venv/bin/*` to match the new directory path.
+A healthy server returns `{"status":"ok","backend":"c"}`.
+Run from the repository root so `data/` and `web/` resolve.
+
+## Charts are empty or a symbol is rejected
+
+Charts need a CSV at `data/csv/equities/<SYMBOL>.csv` with the header
+`Date,Open,High,Low,Close,Volume`. Check `/api/symbols` for the loaded list.
+The server reads the daily CSV cache first; online fetch is optional and
+needs libcurl (`QC_HAVE_CURL`).
+
+## Trends period or interval toggles look wrong
+
+The Trends API accepts `period` (`1d`, `5d`, `7d`, `1mo`, `2mo`, `3mo`,
+`6mo`, `ytd`, `1y`, `2y`, `5y`, `10y`, `max`) and `interval` (`1d`, `1wk`).
+Other intervals fall back to daily bars and report `data_interval: "1d"`.
+The `Max` period loads up to 6,000 daily bars, so it starts at 2003 for AMD,
+not at the first trading day in the CSV (1980). This is a known cap.
+
+## Online feeds are degraded
+
+Macro shows `NOT_CONNECTED`, satellite headlines are empty, and Stooq/Yahoo
+fetches fail when libcurl headers are absent or the network is unreachable.
+This is expected offline behavior. Cached JSON is used when present.
+
+## Paper orders reject with RISK_REJECT
+
+The risk gate blocks new positions after 15:55 ET ("Flat deadline: no new
+positions after 15:55 ET"), after the daily loss limit, after 5 consecutive
+losses, or over the position concentration limit. Orders also reject with
+`NO_MARKET_PRICE` when no mark price exists. These checks are by design.
+
+## Alpaca endpoints return configured:false
+
+The C server does not read Alpaca credentials. `/api/alpaca/status` reports
+`configured:false`, and `/api/alpaca/order` and `/api/alpaca/config` return
+503. Paper trading uses the local SQLite broker.
+
+## Audit chip shows "AUDIT — No ledger entries yet"
+
+The footer audit chip verifies the Nexus audit chain in
+`data/audit_ledger.bin`. With no engine run, there is no ledger yet and the
+chip stays neutral. Run the engine or verify a file with
+`./build/quantcore ledger-verify <path>`.
+
+## Supervisor status looks stale
+
+The supervisor stores PIDs in `data/runtime/supervisor.json`. Check with:
+
+```bash
+./build/quantcore supervisor status nexus
+./build/quantcore supervisor status hivemind
+```
+
+If a process was killed outside the supervisor, start or stop it again to
+refresh the state.
+
+## Legacy stack instructions do not apply
+
+Do not run `setup.sh`, `run_web.sh`, `start_firm.sh`, `infra_tui.py`,
+`pytest`, or `pip install`. Those files belong to the old Python/C++ stack
+and are kept for reference only.

@@ -1,12 +1,16 @@
 # Data Audit — UI and API
 
+This audit describes the C stack. Build with `make` and run
+`./build/quantcore serve` from the repository root (default
+http://127.0.0.1:8000).
+
 Date: 2026-12-29
-Scope: 22 pages and 59 API/WebSocket routes.
+Scope: 22 pages and 56 JSON API routes (no WebSocket).
 
 Labels used in this file:
 
 - **Real**: computed from live data, the paper ledger, or a real external source.
-- **Cached**: read from local market-data parquet files or saved engine files.
+- **Cached**: read from local market-data CSV files or saved engine files.
 - **Model**: computed by a model from real inputs (for example Monte Carlo or Black-Scholes).
 - **Simulated**: generated data or a simulated environment. Must be labelled on screen.
 - **Not measured**: no value is shown (`—` or `null`). No placeholder number.
@@ -18,10 +22,10 @@ Labels used in this file:
 - Macro desk (`/macro`, `/api/macro/state`): replaced random Gaussian VIX/10Y/DXY with real
   FRED series (`VIXCLS`, `DGS10`, `DTWEXBGS`). Cached for 1 hour in `data/macro_fred.json`.
   Returns `NOT_CONNECTED` and null values when FRED is unreachable and no cache exists.
-  Renamed module to `python/quantcore/macro/fred_macro.py`.
+  Implemented in `src/macro.c`.
 - Alt data (`/alt_data`, `/api/alt_data/feed`): removed random headlines, random sentiment
   fallback, and random whale flows. Only live RSS headlines from CNBC/MarketWatch, scored
-  with VADER. On-chain panel now says "Not connected". Legacy synthetic items are dropped
+  with a C lexicon. On-chain panel now says "Not connected". Legacy synthetic items are dropped
   from the saved feed.
 - Alpha decay (`/alpha_decay`, `/api/mlops/health`): removed random drift and invented base
   metrics. Returns `NO_DATA` with an empty list until real evaluations are recorded.
@@ -48,22 +52,22 @@ Labels used in this file:
 | Page | Route | Main endpoints | Data class | Notes |
 |---|---|---|---|---|
 | Dashboard | `/` | `/api/overview`, `/api/symbols`, `/api/signals`, `/api/performance` | Real + Cached + Measured ledger | Performance from paper ledger. System status from `/api/overview`. |
-| Trends | `/trends` | `/api/trend/{symbol}`, `/api/symbols` | Real / Cached | Provider data, falls back to local parquet. |
+| Trends | `/trends` | `/api/trend/{symbol}`, `/api/symbols` | Real / Cached | Provider data, falls back to local CSV. |
 | Predictions | `/predictions` | `/api/predictions/*`, `/api/paper/order` | Model over Cached | Monte Carlo cones are model output. Review metrics are measured on history. |
 | Execution Algos | `/execution` | `/api/execution/simulate` | Model over Cached | Almgren-Chriss simulation on real volume profile. "Capital Saved vs Market" is modelled against a 15 bps assumption, not measured. |
 | Signals | `/signals` | `/api/signals` | Real / Cached | Derived from trend analysis of cached symbols. |
 | Research | `/research` | `/api/research/hrp`, `/api/research/validation` | Model over Cached | HRP and deflated Sharpe on cached symbols. |
 | Backtest Lab | `/backtest` | `/api/backtest/run`, `/api/risk/gauntlet`, `/api/symbols` | Real / Cached + Model tests | Backtest runs on local data. Risk tests include model stress tests. |
-| Paper Trading | `/paper` | `/api/paper/*`, `/api/alpaca/*`, `/api/trend/{symbol}` | Real ledger | Orders reject when no mark price exists. Alpaca needs keys. |
+| Paper Trading | `/paper` | `/api/paper/*`, `/api/alpaca/*`, `/api/trend/{symbol}` | Real ledger | Orders reject when no mark price exists. Alpaca is not connected. |
 | Alpha Lab | `/alpha` | `/api/alpha/scan`, `/api/alpha/signals` | Cached / Engine output | Empty signal file returns an empty list. |
 | Alpha Decay | `/alpha_decay` | `/api/mlops/health` | Not measured | No evaluations stored. Shows `NO_DATA`. |
 | StatArb | `/statarb` | `/api/statarb/status`, `/api/hivemind/start_daemon`, `/api/hivemind/status` | Cached / Not connected | Daemon files absent when daemon is not running. |
 | Volatility Desk | `/volatility` | `/api/vol/surface`, `/api/vol/chain` | Model | Black-Scholes from user inputs. Options smile is generated and labelled synthetic. |
 | Hive-Mind | `/hivemind` | `/api/hivemind/status`, `/api/hivemind/logs`, `/api/hivemind/start_daemon` | Cached / Not connected | Reads daemon output files. Offline until daemon runs. |
-| Nexus Engine | `/nexus` | `/api/nexus/telemetry`, `/api/nexus/start`, `/api/nexus/logs`, `/api/nexus/ghost_*` | Real telemetry / Not connected | C++ engine telemetry when running. Offline state otherwise. |
+| Nexus Engine | `/nexus` | `/api/nexus/telemetry`, `/api/nexus/start`, `/api/nexus/logs`, `/api/nexus/ghost_*` | Real telemetry / Not connected | C engine telemetry when running. Offline state otherwise. |
 | Level 4 Sim Lab | `/sim_lab` | `/api/nexus/telemetry`, `/api/nexus/start` | Real telemetry / Not connected | No auto-start. Offline state when engine is idle. |
 | Institutional Ops | `/ops` | `/api/ops/*`, `/api/nexus/telemetry`, `/api/sim/ledger_verify` | Real files / Telemetry | Flags and ledger verification are real. Unmeasured fields are labelled. |
-| RL Execution | `/rl_lab` | `/api/rl/train` | Simulated | Ghost Exchange uses generated order flow. Labelled on page. |
+| RL Execution | `/rl_lab` | `/api/rl/train` | Simulated | Ghost Exchange uses generated order flow; training returns `NOT_REQUIRED`. Labelled on page. |
 | Alt Data | `/alt_data` | `/api/alt_data/feed` | Real RSS | Live headlines only. On-chain panel shows "Not connected". |
 | Macro Desk | `/macro` | `/api/macro/state` | Real FRED | Shows cached/not-connected state with source and observation dates. |
 | Time Machine | `/time_machine` | `/api/time_machine/run`, `/api/time_machine/report` | Historical replay | Cached BTC-USD or SPY path. Generated shock overlay is labelled synthetic. |
@@ -75,7 +79,7 @@ Labels used in this file:
 | Endpoint | Method | Data class | Notes |
 |---|---|---|---|
 | `/api/overview` | GET | Real / Cached | Symbol count, latest prices, system status. |
-| `/api/symbols` | GET | Real | Universe from config/cache. |
+| `/api/symbols` | GET | Real | Universe from `data/csv/equities/`. |
 | `/api/symbols` | POST | Control | Adds symbol, fetches data. |
 | `/api/symbols/{symbol}` | DELETE | Control | Removes symbol. |
 | `/api/trend/{symbol}` | GET | Real / Cached | Price history, indicators, signals. |
@@ -98,9 +102,9 @@ Labels used in this file:
 | `/api/paper/autopilot/engage` | POST | Control | Writes flag file. |
 | `/api/paper/autopilot/disengage` | POST | Control | Removes flag file. |
 | `/api/paper/autopilot/status` | GET | Real | Reads flag file. |
-| `/api/alpaca/config` | POST | Control | Stores credentials; not connected until set. |
-| `/api/alpaca/status` | GET | Real / Not connected | Checks configured credentials. |
-| `/api/alpaca/order` | POST | Not connected | Rejects when Alpaca is not configured. |
+| `/api/alpaca/config` | POST | Not connected | Returns 503; Alpaca is not configured. |
+| `/api/alpaca/status` | GET | Not connected | Reports `configured:false`. |
+| `/api/alpaca/order` | POST | Not connected | Returns 503; Alpaca is not configured. |
 | `/api/cio/metrics` | GET | Measured ledger | Nulls for unmeasured fields. |
 | `/api/ops/kill_switch` | POST | Control | Sets halt flag. |
 | `/api/ops/reset` | POST | Control | Clears halt flag. |
@@ -115,7 +119,7 @@ Labels used in this file:
 | `/api/day_trading/scalp` | GET | Real / Simulated fallback | Scalp setups. |
 | `/api/day_trading/alerts` | GET | Real / Simulated fallback | Alert list. |
 | `/api/intraday/backtest/{symbol}` | POST | Model over data | Intraday backtest. |
-| `/api/rl/train` | POST | Simulated | Trains in Ghost Exchange simulation. |
+| `/api/rl/train` | POST | Not required | Returns `NOT_REQUIRED`; the C policy is a heuristic. |
 | `/api/hivemind/start_daemon` | POST | Control | Starts daemon. |
 | `/api/hivemind/status` | GET | Cached / Not connected | Reads daemon output file. |
 | `/api/hivemind/logs` | GET | Real | Daemon log file or waiting message. |
@@ -123,20 +127,23 @@ Labels used in this file:
 | `/api/time_machine/run` | POST | Historical replay | Cached benchmark path; strategy mode uses generated shock. |
 | `/api/time_machine/report` | GET | Cached / IDLE | Last report or IDLE. |
 | `/api/macro/state` | GET | Real FRED | `OK`, `CACHED`, or `NOT_CONNECTED`. |
-| `/api/alt_data/feed` | GET | Real RSS | Headlines with VADER score; empty when unreachable. |
+| `/api/alt_data/feed` | GET | Real RSS | Headlines with C lexicon score; empty when unreachable. |
 | `/api/vol/surface` | GET | Model | Black-Scholes surface with labelled synthetic smile. |
 | `/api/vol/chain` | GET | Model | Black-Scholes option chain from inputs. |
 | `/api/mlops/health` | GET | Not measured | `NO_DATA` until real evaluations are stored. |
-| `/api/seed/force` | POST | Control | Re-seeds market data cache. |
+| `/api/seed/force` | POST | Control | Refreshes seed status; no network fetch in offline builds. |
 | `/api/seed/status` | GET | Real | Cache freshness metadata. |
-| `/ws/tape` | WS | Real | Live fill/telemetry tape from backend events. |
+| `/api/tape` | GET | Real | Fill/telemetry tape polled every 2 s (replaces `/ws/tape`). |
 
-## Remaining work (next rounds)
+## Follow-up round (done)
 
-- Execution Algos: "Capital Saved vs Market" uses a fixed 15 bps benchmark. Show it as a
-  model comparison or compute it from paper-ledger fills.
-- Volatility Desk: display `model_note` from the API next to the synthetic smile.
-- Remove marketing nav badges (`PRO`, `NEW`, `EXP`, `C++20`) and unused decorative chrome.
-- Move experimental pages into a Lab group or feature flag.
-- Stop one-second polling on pages that only need slower refresh.
-- Path cleanup in remaining Python modules that still use relative `data/...` paths.
+- Execution Algos: "Model Savings vs Market Order" now compares the selected algo with a
+  single-slice market order from the same Almgren-Chriss model. Shows `model_note`.
+- Volatility Desk: displays `model_note` from `/api/vol/surface` and labels the chain.
+- Nav: removed `LIVE`, `PRO`, `NEW`, `EXP`, and `C++20` badges and the fixed green status dot.
+- Lab group: Nexus Engine, RL Execution, Level 4 Sim, Alpha Decay, and Time Machine moved
+  into one "Lab" group.
+- Polling: pages that are not live now poll every 5-10 seconds (was 1-3 seconds).
+- Header: shows market data last refresh time and age from `/api/seed/status`.
+- Paths: relative `data/...` paths resolve from the repo root or
+  `QUANTCORE_DATA_DIR`.

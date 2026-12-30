@@ -1,19 +1,26 @@
 # Roadmap
 
 ## Version 1.2.1 — Current Stable Release
-- Nexus C++ HFT engine: SPSC multi-producer concurrency hardening, zero-latency lock-free reads.
-- Integrated regulatory surveillance kill-switch hook with auto-gating for pair trades & rebalances.
-- Streamlined `MerkleLedger` audit logging with buffered open stream and in-memory size tracking.
-- Bidirectional `GhostExchange` execution reality (BUY and SELL sides with realistic impact).
-- Session-aware intraday risk engine and DuckDB tick store.
-- Power UI 1.1 with command palette (`⌘K`), keyboard hotkeys, and density modes.
+- Unified C11 server, engine, API, and CLI in one binary (`build/quantcore`);
+  the browser UI stays static HTML, CSS, and JS.
+- SQLite storage replaces DuckDB (`paper_broker.db`, tick store); daily CSVs in
+  `data/csv/equities/` replace runtime parquet reads; online fetch builds only
+  with libcurl (`QC_HAVE_CURL`).
+- Nexus C engine: SPSC queue, price-keyed limit order book, GhostExchange,
+  institutional SOR, heuristic RL policy, audit hash chain with restart resume.
+- Session-aware risk engine, Almgren-Chriss slippage, paper broker, CIO metrics.
+- Static dashboard pages with command palette, keyboard hotkeys, density modes,
+  and 2 s tape polling instead of a WebSocket.
 
 ## Version 1.3
-- RL execution: distill the trained PPO policy into the C++ execution header (replacing the hand-tuned surrogate).
-- Real L2 order-book depth for the Nexus engine (currently synthetic Poisson flow + Binance trade ticks).
-- CSRF protection on control-plane POST endpoints.
-- Parameterized SQL throughout the DuckDB layer.
-- Expanded documentation and test coverage.
+- Small C YAML subset parser for a config file (decision D6); the legacy
+  `config/system.yaml` is in the backup folder.
+- Real L2 order-book depth for the Nexus engine (currently synthetic Poisson
+  flow).
+- CSRF and token hardening for control-plane POST endpoints.
+- Optional real PPO policy tool outside the runtime (default stays the C
+  heuristic policy).
+- Expanded C API route tests and browser checks, including mobile layout.
 - Continuous latency profiling and NUMA core affinity binding.
 
 ## Future
