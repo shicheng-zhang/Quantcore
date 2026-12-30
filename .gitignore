@@ -13,6 +13,9 @@ data/autopilot.flag
 data/surveillance_halt.flag
 data/ghost_trigger.json
 data/macro_fred.json
+data/paper_broker.db
+data/veto_count.json
+data/nexus_telemetry.json
 
 # Logs
 data/*.log
