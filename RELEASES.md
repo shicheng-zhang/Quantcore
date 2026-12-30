@@ -41,6 +41,18 @@ bars; sentiment uses a C lexicon, not VADER; the YAML config parser is not
 implemented (compiled defaults are used); Alpaca and online feeds stay
 degraded offline.
 
+### Install / upgrade
+
+```bash
+sudo apt-get install -y build-essential libssl-dev libsqlite3-dev
+make
+./build/quantcore-run
+```
+
+`./build/quantcore-run` (or `make run`) starts the server on a free port and opens the browser.
+Press Ctrl+C to stop it. `make test` runs the 9 C test programs. See `USER_GUIDE.md` for the
+full walkthrough and `TROUBLESHOOTING.md` for known issues.
+
 The release notes below describe the legacy Python/C++ stack and are kept for
 history.
 
